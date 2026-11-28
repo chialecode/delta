@@ -1,6 +1,6 @@
 # DELTA 实施路线与验收计划
 
-版本 1.6 · 2026-11-14 · 按 [D-20 ～ D-23](../decisions/confirmed-decisions.md) 从文档治理基线重建项目，按 D-31 在 M2 之后插入安装与更新阶段，按 D-33 在 M4 之后插入训练工作台阶段，整体演进为 **“M1 金融数据来源与本地自动化数据底座优先 → M2 完整资产复盘应用 → M3 Windows 安装包与更新 → M4 K 线训练 → M5 训练工作台 → M6 策略研究 → M7 扩展”**。进行中的工作见 [Issues](https://github.com/chialecode/delta/issues)；M5 已于 2026-11-22 经 PR #9 集成，证据见 [M5 阶段报告](../evidence/2026-11-15-m5-stage-report.md)（M4 已于 2026-11-14 集成，证据见 [M4 阶段报告](../evidence/2026-11-14-m4-stage-report.md)；M3 已于 2026-11-12 集成并发布 v0.1.1，证据见 [M3 阶段报告](../evidence/2026-11-12-m3-stage-report.md)；M1、M2 证据见 [M1 阶段报告](../evidence/2026-11-08-m1-stage-report.md)、[M2 阶段报告](../evidence/2026-11-09-m2-stage-report.md)）。
+版本 1.6 · 2026-11-14 · 按 [D-20 ～ D-23](../decisions/confirmed-decisions.md) 从文档治理基线重建项目，按 D-31 在 M2 之后插入安装与更新阶段，按 D-33 在 M4 之后插入训练工作台阶段，整体演进为 **“M1 金融数据来源与本地自动化数据底座优先 → M2 完整资产复盘应用 → M3 Windows 安装包与更新 → M4 K 线训练 → M5 训练工作台 → M6 策略研究 → M7 扩展”**。进行中的工作见 [Issues](https://github.com/chialecode/delta/issues)；M5 已于 2026-11-22 经 PR #9 集成，证据见 [M5 阶段报告](../evidence/2026-11-15-m5-stage-report.md)（M4 已于 2026-11-14 集成，证据见 [M4 阶段报告](../evidence/2026-11-14-m4-stage-report.md)；M3 已于 2026-11-12 集成（早期 `v0.1.1` 发布与标签已按 [D-41](../decisions/confirmed-decisions.md#d-41) 移除），证据见 [M3 阶段报告](../evidence/2026-11-12-m3-stage-report.md)；M1、M2 证据见 [M1 阶段报告](../evidence/2026-11-08-m1-stage-report.md)、[M2 阶段报告](../evidence/2026-11-09-m2-stage-report.md)）。
 
 ## 1. 交付方式与阶段重排原则
 
