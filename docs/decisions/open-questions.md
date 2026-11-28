@@ -1,6 +1,6 @@
 # 上游事项台账
 
-更新：2026-11-24；维护：维护者。本表只记开源上游与适配缺口（OSS）。需求、缺陷、返工与后续迭代都在 Issues，需要用户处理的事项是 `needs-user` issue（[D-38](confirmed-decisions.md)）。
+更新：2026-11-29；维护：维护者。本表只记开源上游与适配缺口（OSS）。需求、缺陷、返工与后续迭代都在 Issues，需要用户处理的事项是 `needs-user` issue（[D-38](confirmed-decisions.md)）。
 
 状态：open、investigating、resolved、deferred。新增项用稳定 `OSS-编号`，写清影响、当前处置或退出条件与触发条件；需要排期的工作另开 issue 并互相链接。有可逆替代时继续独立工作，开发缺口不伪装成用户任务。
 
@@ -30,7 +30,7 @@
 | LOOP-01（M6 策略研究） | 旧记录 24 |
 | LOOP-02 | 旧记录 25 |
 | LOOP-03 及其分项 | 旧记录 26 |
-| LOOP-04（每周自动发布） | 旧记录 23 |
+| LOOP-04（原每周自动发布，按 [D-41](confirmed-decisions.md#d-41) 改为每周构建校验） | 旧记录 23 / 旧记录 55 |
 | LOOP-05 | 旧记录 27 |
 | LOOP-06 | 旧记录 28 |
 | LOOP-07 | 旧记录 29 |

@@ -62,8 +62,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA",
-      "reviewed": "2026-11-27",
-      "basis": "M2 v1.0 B ready-for-review: final M2/M1 gates, real workflows, static-CRT packages and explicit product/manual limits；2026-11-24 D-38 流程统一；2026-11-27 D-40 快捷方式口径"
+      "reviewed": "2026-11-29",
+      "basis": "M2 v1.0 B ready-for-review: final M2/M1 gates, real workflows, static-CRT packages and explicit product/manual limits；2026-11-24 D-38 流程统一；2026-11-27 D-40 快捷方式口径；2026-11-29 D-41 移除历史 v0.1.1 发布表述"
     },
     {
       "path": "REVIEW.md",
@@ -134,8 +134,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "已确认决定与设计默认值",
-      "reviewed": "2026-11-27",
-      "basis": "D-01～D-40 用户确认决定及 A-01～A-08 可逆设计默认值；2026-11-27 D-40 dev 重装快捷方式与审核前安装规则"
+      "reviewed": "2026-11-29",
+      "basis": "D-01～D-41 用户确认决定及 A-01～A-08 可逆设计默认值；2026-11-29 D-41 移除历史 v0.1.1 发布并改为每周 Release Build Check"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -143,8 +143,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "上游事项台账（开源风险与适配缺口），以及原后续循环与用户事项的去向",
-      "reviewed": "2026-11-24",
-      "basis": "D-38：后续循环与用户事项转为 issue"
+      "reviewed": "2026-11-29",
+      "basis": "D-38：后续循环与用户事项转为 issue；2026-11-29 D-41 更新 LOOP-04 去向"
     },
     {
       "path": "docs/evidence/2026-11-15-m5-stage-report.md",
@@ -287,8 +287,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "数据、凭据与恢复规则",
-      "reviewed": "2026-11-27",
-      "basis": "M2 B review F-03/04/06/07: library credentials, deletion recovery, package ownership, static CRT and bounded PE inspection, metadata-only logging；D-38、D-39、D-40"
+      "reviewed": "2026-11-29",
+      "basis": "M2 B review F-03/04/06/07: library credentials, deletion recovery, package ownership, static CRT and bounded PE inspection, metadata-only logging；D-38、D-39、D-40、D-41"
     },
     {
       "path": "docs/dev-rules/development-workflow.md",
@@ -305,8 +305,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "分支与提交、DCO、远端授权、main 保护与仓库设置镜像",
-      "reviewed": "2026-11-27",
-      "basis": "D-27、D-38、D-40"
+      "reviewed": "2026-11-29",
+      "basis": "D-27、D-38、D-40、D-41"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -332,8 +332,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "仓库地图",
-      "reviewed": "2026-11-24",
-      "basis": "M4 v1.0: sim/sim_report, m4_schema, training, training_ui, training_cmd and verify_m4 module ownership; Packager.toml removed；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-11-29",
+      "basis": "M4 v1.0: sim/sim_report, m4_schema, training, training_ui, training_cmd and verify_m4 module ownership; Packager.toml removed；2026-11-24 D-38 流程统一；2026-11-29 D-41 同步发布状态与 release.py 说明"
     },
     {
       "path": "docs/engineering/delivery-plan.md",
@@ -341,8 +341,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 实施路线与验收计划",
-      "reviewed": "2026-11-24",
-      "basis": "D-33 inserts M5 training workbench; strategy research M6, extension M7; AC-31..AC-33；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-11-29",
+      "basis": "D-33 inserts M5 training workbench; strategy research M6, extension M7; AC-31..AC-33；2026-11-24 D-38 流程统一；2026-11-29 D-41 移除历史 v0.1.1 发布表述"
     },
     {
       "path": "docs/engineering/technology-selection.md",

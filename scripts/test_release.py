@@ -113,7 +113,7 @@ class ReleaseBundleTests(unittest.TestCase):
         )
         return rel_dir, sha
 
-    def test_bundle_validates_writes_lf_checksums_and_d39_migration_note(self):
+    def test_bundle_validates_writes_lf_checksums_and_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             fake_repo = tmp_path / "repo"
@@ -123,7 +123,26 @@ class ReleaseBundleTests(unittest.TestCase):
             (fake_repo / key_rel).parent.mkdir(parents=True, exist_ok=True)
             (fake_repo / key_rel).write_bytes((REPO_ROOT / key_rel).read_bytes())
             _git(fake_repo, "add", ".")
-            _git(fake_repo, "commit", "-m", "feat: v0.1.1 baseline")
+            _git(fake_repo, "commit", "-m", "feat: synthetic baseline")
+
+            # Initial release bundle with no prior tags (current repo state after D-41).
+            rel_dir_init, sha_init = self._make_fake_release(tmp_path / "init", "0.1.1", b"fake-init")
+            out_init = tmp_path / "dist-init"
+            init_result = release.build_bundle(
+                "0.1.1",
+                rel_dir_init,
+                out_init,
+                previous_tag="",
+                root=fake_repo,
+            )
+            self.assertEqual(init_result["status"], "bundled")
+            self.assertEqual(init_result["sha256"], sha_init)
+            init_notes = (out_init / "notes.md").read_text(encoding="utf-8")
+            self.assertIn("# DELTA 0.1.1", init_notes)
+            self.assertIn("feat: synthetic baseline", init_notes)
+            self.assertNotIn("/compare/", init_notes)
+
+            # Subsequent synthetic tag bundle: no stale Inno Setup v0.1.1 migration note.
             _git(fake_repo, "tag", "v0.1.1")
             (fake_repo / "CHANGELOG.txt").write_text("v0.1.2 change\n", encoding="utf-8")
             _git(fake_repo, "add", "CHANGELOG.txt")
@@ -147,8 +166,10 @@ class ReleaseBundleTests(unittest.TestCase):
                 "version=0.1.2\nchannel=release\n",
             )
             notes = (out_dir / "notes.md").read_text(encoding="utf-8")
-            self.assertIn("从 v0.1.1 升级说明", notes)
+            self.assertNotIn("从 v0.1.1 升级说明", notes)
+            self.assertNotIn("Inno Setup", notes)
             self.assertIn("feat(installer): switch to NSIS", notes)
+            self.assertIn("/compare/v0.1.1...v0.1.2", notes)
             self.assertIn(sha, notes)
             sums = (out_dir / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(sums), 3)
@@ -182,15 +203,35 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
     def test_release_workflow_enforces_security_and_policy_boundaries(self):
         wf_path = REPO_ROOT / ".github/workflows/release.yml"
         self.assertTrue(wf_path.is_file(), "missing .github/workflows/release.yml")
-        text = wf_path.read_text(encoding="utf-8")
+        raw_bytes = wf_path.read_bytes()
+        self.assertFalse(raw_bytes.startswith(b"\xef\xbb\xbf"), "release.yml must be UTF-8 without BOM")
+        text = raw_bytes.decode("utf-8")
         self.assertNotIn("\r\n", text, "release.yml must use LF line endings")
 
-        # Never triggered by push or pull_request.
-        on_section = text.split("\npermissions:", 1)[0]
-        self.assertIn("schedule:", on_section)
-        self.assertIn("workflow_dispatch:", on_section)
-        self.assertNotRegex(on_section, r"(?m)^\s*(push|pull_request|pull_request_target):")
+        # Unified workflow identity and concurrency settings.
+        self.assertRegex(text, r"(?m)^name:\s*Release Build Check\s*$")
         self.assertIn("\npermissions: {}\n", text)
+        self.assertRegex(
+            text,
+            r"(?ms)^concurrency:\n  group:\s*release-build-check\n  cancel-in-progress:\s*false\s*$",
+        )
+
+        # Triggers ONLY schedule (Monday 00:00 UTC) and bare workflow_dispatch (no inputs/publish).
+        on_match = re.search(r"(?ms)^on:\n(.*?)\npermissions:", text)
+        self.assertIsNotNone(on_match, "missing top-level `on:` section before `permissions:`")
+        on_body = on_match.group(1)
+        trigger_keys = re.findall(r"(?m)^  ([a-z0-9_-]+):", on_body)
+        self.assertEqual(set(trigger_keys), {"schedule", "workflow_dispatch"})
+        self.assertRegex(on_body, r'(?m)^    - cron:\s*["\']0 0 \* \* 1["\']\s*$')
+        self.assertRegex(on_body, r"(?m)^  workflow_dispatch:\s*$")
+        self.assertNotRegex(on_body, r"(?m)^\s*(inputs|publish|push|pull_request|pull_request_target):")
+
+        # No publish-era primitives anywhere in the workflow.
+        self.assertNotIn("contents: write", text)
+        self.assertNotIn("download-artifact", text)
+        self.assertNotIn("gh release", text)
+        self.assertNotIn("RELEASE_PUBLISH", text)
+        self.assertNotIn("needs.plan.outputs.release", text)
 
         # Every `uses:` action must be pinned to a full 40-char SHA and listed in
         # `.github/actions-policy.json`.
@@ -214,29 +255,53 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         parts = re.split(r"(?m)^  ([a-z0-9_-]+):\n", jobs_text)
         for idx in range(1, len(parts), 2):
             job_blocks[parts[idx]] = parts[idx + 1]
-        self.assertEqual(set(job_blocks.keys()), {"plan", "check", "build", "publish"})
+        self.assertEqual(set(job_blocks.keys()), {"plan", "check", "build"})
+
+        # All jobs: restricted to refs/heads/main, read-only permissions, checkout disables
+        # credential persistence.
+        for job_name, block in job_blocks.items():
+            with self.subTest(job=job_name):
+                self.assertRegex(block, r"(?m)^    if:\s*github\.ref == 'refs/heads/main'\s*$")
+                self.assertRegex(
+                    block,
+                    r"(?ms)^    permissions:\n      contents:\s*read\s*$",
+                )
+                self.assertNotIn(": write", block)
+                checkout_steps = [
+                    step
+                    for step in re.split(r"(?m)^      - ", block)[1:]
+                    if "actions/checkout@" in step
+                ]
+                self.assertGreaterEqual(len(checkout_steps), 1)
+                for step in checkout_steps:
+                    self.assertIn("persist-credentials: false", step)
+
+        # Runners and job DAG.
+        self.assertRegex(job_blocks["plan"], r"(?m)^    runs-on:\s*ubuntu-24\.04\s*$")
+        self.assertRegex(job_blocks["check"], r"(?m)^    runs-on:\s*windows-2025\s*$")
+        self.assertRegex(job_blocks["check"], r"(?m)^    needs:\s*\[plan\]\s*$")
+        self.assertRegex(job_blocks["build"], r"(?m)^    runs-on:\s*windows-2025\s*$")
+        self.assertRegex(job_blocks["build"], r"(?m)^    needs:\s*\[plan,\s*check\]\s*$")
 
         # Secret UPDATE_SIGNING_KEY_PEM must appear ONLY inside the signing step of `build`.
         self.assertNotIn("UPDATE_SIGNING_KEY_PEM", job_blocks["plan"])
         self.assertNotIn("UPDATE_SIGNING_KEY_PEM", job_blocks["check"])
-        self.assertNotIn("UPDATE_SIGNING_KEY_PEM", job_blocks["publish"])
-        self.assertIn("environment: release", job_blocks["build"])
-        self.assertIn("secrets.UPDATE_SIGNING_KEY_PEM", job_blocks["build"])
-        # Must only reference `secrets.UPDATE_SIGNING_KEY_PEM` once (in the signing step).
-        self.assertEqual(job_blocks["build"].count("secrets.UPDATE_SIGNING_KEY_PEM"), 1)
-        # Ensure secret is not in build's job-level env (appears only after `steps:`).
-        before_steps = job_blocks["build"].split("    steps:\n", 1)[0]
+        build_block = job_blocks["build"]
+        self.assertRegex(build_block, r"(?m)^    environment:\s*release\s*$")
+        self.assertEqual(build_block.count("secrets.UPDATE_SIGNING_KEY_PEM"), 1)
+        before_steps, steps_body = build_block.split("    steps:\n", 1)
         self.assertNotIn("UPDATE_SIGNING_KEY_PEM", before_steps)
+        build_steps = re.split(r"(?m)^      - ", steps_body)[1:]
+        signing_steps = [step for step in build_steps if "UPDATE_SIGNING_KEY_PEM" in step]
+        self.assertEqual(len(signing_steps), 1)
+        self.assertIn("finally", signing_steps[0])
 
-        # Publish job: gated on main + RELEASE_PUBLISH == '1', runs NO repo checkout or repo code.
-        pub = job_blocks["publish"]
-        self.assertIn("vars.RELEASE_PUBLISH == '1'", pub)
-        self.assertIn("github.ref == 'refs/heads/main'", pub)
-        self.assertIn("contents: write", pub)
-        self.assertNotIn("actions/checkout", pub)
-        self.assertNotIn("scripts/", pub)
-        self.assertNotIn("cargo ", pub)
-        self.assertNotIn("delta-cli", pub)
+        # Build retains 7-day artifact upload with strict checks.
+        upload_steps = [step for step in build_steps if "actions/upload-artifact@" in step]
+        self.assertEqual(len(upload_steps), 1)
+        self.assertIn("retention-days: 7", upload_steps[0])
+        self.assertIn("if-no-files-found: error", upload_steps[0])
+        self.assertIn("overwrite: true", upload_steps[0])
 
 
 if __name__ == "__main__":
