@@ -1,9 +1,9 @@
-"""Weekly release planner and bundle helper for `.github/workflows/release.yml` (Issue #23).
+"""Weekly release build-check planner and bundle helper for `.github/workflows/release.yml` (Issue #55).
 
 Standard library only (Python 3.12+). Run from the repository root:
 
     python -B scripts/release.py --plan
-    python -B scripts/release.py --bundle --version 0.1.2 --release-dir <dir> --out-dir dist/release [--previous-tag v0.1.1]
+    python -B scripts/release.py --bundle --version 0.1.1 --release-dir <dir> --out-dir dist/release [--previous-tag v0.1.0]
 
 `--plan` derives the next `0.1.N` release version using the same tag rules as
 `crates/delta-app/src/version.rs` and decides whether `HEAD` has commits since the latest
@@ -162,15 +162,6 @@ def render_release_notes(
         "Windows x64 per-user NSIS 安装包（不申请管理员权限；正式版自动更新经 Ed25519 签名校验）。",
         "",
     ]
-    if previous_tag == "v0.1.1":
-        lines.extend(
-            [
-                "## 从 v0.1.1 升级说明",
-                "",
-                "本版本起安装包改为 NSIS（D-39）。已安装 v0.1.1（Inno Setup）的用户请先在 Windows「设置 → 应用 → 已安装的应用」中卸载旧版 DELTA，再运行本版本安装程序；卸载只移除程序文件，不会删除资料库与用户数据。",
-                "",
-            ]
-        )
     lines.extend(["## 变更摘要", ""])
     if commits:
         shown = commits[:MAX_NOTES_COMMITS]
@@ -178,7 +169,7 @@ def render_release_notes(
         if len(commits) > MAX_NOTES_COMMITS:
             lines.append(f"- （其余 {len(commits) - MAX_NOTES_COMMITS} 条提交见下方对比链接）")
     else:
-        lines.append("- 本周例行发布。")
+        lines.append("- 本周例行构建校验。")
     if previous_tag:
         lines.extend(
             [
