@@ -23,6 +23,56 @@ use crate::i18n::{I18nCatalog, Locale};
 use crate::theme::Chrome;
 use crate::workbench::{AssetsSubTab, CenterWorkspacePanel, WorkbenchSharedState};
 
+fn localize_coverage_summary(
+    raw: &str,
+    dataset_version: i64,
+    ledger_revision: i64,
+    excluded_items: &[String],
+) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "尚未加载".to_string();
+    }
+    if trimmed.starts_with("complete") {
+        let parsed_dsv = trimmed
+            .split("dataset v")
+            .nth(1)
+            .and_then(|s| s.split([',', ')']).next())
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(dataset_version);
+        let parsed_rev = trimmed
+            .split("ledger r")
+            .nth(1)
+            .and_then(|s| s.split([',', ')']).next())
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(ledger_revision);
+        return match (parsed_dsv > 0, parsed_rev > 0) {
+            (true, true) => format!("数据完整 · 数据 v{parsed_dsv} / 账本 r{parsed_rev}"),
+            (true, false) => format!("数据完整 · 数据 v{parsed_dsv}"),
+            (false, true) => format!("数据完整 · 账本 r{parsed_rev}"),
+            (false, false) => "数据完整".to_string(),
+        };
+    }
+    if trimmed.starts_with("partial") {
+        if let Some(rest) = trimmed.split("missing inputs:").nth(1) {
+            let items = rest.trim().trim_end_matches(')').trim();
+            if !items.is_empty() {
+                let count = items.split(',').filter(|s| !s.trim().is_empty()).count();
+                return format!("局部数据 · 缺失 {count} 项 ({items})");
+            }
+        }
+        if !excluded_items.is_empty() {
+            return format!(
+                "局部数据 · 缺失 {} 项 ({})",
+                excluded_items.len(),
+                excluded_items.join("、")
+            );
+        }
+        return "局部数据 · 存在缺失行情或成本".to_string();
+    }
+    trimmed.to_string()
+}
+
 impl CenterWorkspacePanel {
     pub(crate) fn render_overview(
         &self,
@@ -340,6 +390,11 @@ impl CenterWorkspacePanel {
         let text_secondary = Chrome::text_secondary(cx);
         let ccy = state.scope.report_currency.clone();
         let conv = state.layout.color_convention;
+        let dsv = if state.scope.dataset_version > 0 {
+            state.scope.dataset_version
+        } else {
+            state.latest_dataset_version
+        };
         let (cash_opt, nav_opt, pnl_opt, inv_opt, qual, cov_note, recon_cnt) =
             if let Some(ov) = &state.overview {
                 let is_partial = ov.quality == QualityStatus::Partial;
@@ -353,7 +408,12 @@ impl CenterWorkspacePanel {
                     ov.value.total_pnl,
                     Some(ov.value.net_invested),
                     ov.quality,
-                    ov.value.coverage_summary.clone(),
+                    localize_coverage_summary(
+                        &ov.value.coverage_summary,
+                        dsv,
+                        state.scope.ledger_revision,
+                        &ov.value.excluded_items,
+                    ),
                     ov.value.pending_reconciliation_count,
                 )
             } else {
@@ -498,11 +558,6 @@ impl CenterWorkspacePanel {
         let hero_pnl = conv.format_signed_change(pnl_opt, &ccy);
         let (hero_pnl_fg, hero_pnl_bg) = conv.colors(hero_pnl.direction, cx);
 
-        let dsv = if state.scope.dataset_version > 0 {
-            state.scope.dataset_version
-        } else {
-            state.latest_dataset_version
-        };
         let accounts_part = if state.scope.resolved_accounts.is_empty() {
             "全部账户".to_string()
         } else {
@@ -512,11 +567,7 @@ impl CenterWorkspacePanel {
             Some(start) => format!("{start} → {}", state.scope.as_of_date),
             None => format!("截至 {}", state.scope.as_of_date),
         };
-        let provenance_line = if dsv > 0 {
-            format!("{accounts_part} · {date_part} · {ccy} · 数据 v{dsv}")
-        } else {
-            format!("{accounts_part} · {date_part} · {ccy}")
-        };
+        let provenance_line = format!("{accounts_part} · {date_part} · {ccy}");
         let show_hero_quality_pill = qual != QualityStatus::Exact;
         let hover_bg = Chrome::hover(cx);
 
@@ -591,21 +642,31 @@ impl CenterWorkspacePanel {
                                             .text_color(hero_pnl_fg)
                                             .child(hero_pnl.text),
                                     ),
-                            )
-                            .child(div().flex_1())
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .pt_2()
+                            .justify_between()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .border_t_1()
+                            .border_color(Chrome::border_subtle(cx))
                             .child(
-                                v_flex()
-                                    .pb_0p5()
-                                    .items_end()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_family(cx.theme().mono_font_family.clone())
-                                            .text_color(caption)
-                                            .child(provenance_line),
-                                    )
-                                    .child(div().text_xs().text_color(caption).child(cov_note)),
+                                div()
+                                    .text_xs()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_color(caption)
+                                    .child(provenance_line),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(caption)
+                                    .child(cov_note.clone())
+                                    .test_text(cov_note),
                             ),
                     ),
             )
@@ -615,49 +676,65 @@ impl CenterWorkspacePanel {
                 cx,
             ))
             .child(
+                // Pair-grouped responsive grid: renders 4-up on wide displays and a balanced 2x2
+                // grid at 150% DPI without an awkward 3+1 orphan card.
                 h_flex()
                     .id("overview-cards-grid")
                     .test_support()
                     .w_full()
                     .flex_wrap()
                     .gap_3()
-                    .child(cash_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Flows, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    )))
-                    .child(nav_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Holdings, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    )))
-                    .child(pnl_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Flows, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    )))
-                    .child(inv_card.render_card(cx).on_click(cx.listener(
-                        move |panel, _, window, cx| {
-                            let tab = if recon_cnt > 0 {
-                                AssetsSubTab::Reconciliation
-                            } else {
-                                AssetsSubTab::Flows
-                            };
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(tab, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    ))),
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(415.))
+                            .flex_wrap()
+                            .gap_3()
+                            .child(cash_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Flows, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            )))
+                            .child(nav_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Holdings, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            ))),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(415.))
+                            .flex_wrap()
+                            .gap_3()
+                            .child(pnl_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Flows, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            )))
+                            .child(inv_card.render_card(cx).on_click(cx.listener(
+                                move |panel, _, window, cx| {
+                                    let tab = if recon_cnt > 0 {
+                                        AssetsSubTab::Reconciliation
+                                    } else {
+                                        AssetsSubTab::Flows
+                                    };
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(tab, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            ))),
+                    ),
             )
             .child(
                 h_flex()
@@ -702,38 +779,52 @@ impl CenterWorkspacePanel {
                     .w_full()
                     .flex_wrap()
                     .gap_3()
-                    .child(realized_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Flows, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    )))
-                    .child(unrealized_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Holdings, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    )))
-                    .child(div_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Flows, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    )))
-                    .child(fee_card.render_card(cx).on_click(cx.listener(
-                        |panel, _, window, cx| {
-                            panel.controller.update(cx, |ctl, cx| {
-                                ctl.set_assets_tab(AssetsSubTab::Flows, cx);
-                                ctl.navigate("nav.assets", window, cx);
-                            });
-                        },
-                    ))),
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(415.))
+                            .flex_wrap()
+                            .gap_3()
+                            .child(realized_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Flows, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            )))
+                            .child(unrealized_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Holdings, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            ))),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(415.))
+                            .flex_wrap()
+                            .gap_3()
+                            .child(div_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Flows, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            )))
+                            .child(fee_card.render_card(cx).on_click(cx.listener(
+                                |panel, _, window, cx| {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.set_assets_tab(AssetsSubTab::Flows, cx);
+                                        ctl.navigate("nav.assets", window, cx);
+                                    });
+                                },
+                            ))),
+                    ),
             )
             .into_any_element()
     }
@@ -750,9 +841,23 @@ mod tests {
     };
     use gpui_kit::{px, size, TestAppContext};
 
+    use super::localize_coverage_summary;
     use crate::controller::WorkbenchUpdated;
     use crate::test_support::{click_id, has_rendered_id, temp_test_dir};
     use crate::workbench::{verification_app_paths, DeltaWorkbench};
+
+    #[test]
+    fn localize_coverage_summary_translates_complete_and_partial_to_chinese() {
+        assert_eq!(
+            localize_coverage_summary("complete (dataset v1, ledger r2)", 1, 2, &[]),
+            "数据完整 · 数据 v1 / 账本 r2"
+        );
+        assert_eq!(
+            localize_coverage_summary("partial (2 missing inputs: AAPL, USD/HKD)", 1, 2, &[]),
+            "局部数据 · 缺失 2 项 (AAPL, USD/HKD)"
+        );
+        assert_eq!(localize_coverage_summary("尚未加载", 0, 0, &[]), "尚未加载");
+    }
 
     #[gpui_kit::test]
     async fn empty_overview_shows_onboarding_hero_and_entry_actions_work(cx: &mut TestAppContext) {

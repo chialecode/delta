@@ -145,6 +145,13 @@ const IMPORT_PRESET_OPTIONS: &[(&str, &str, &str, StatementPreset)] = &[
         "ibkr_flex_xml",
         StatementPreset::IbkrFlexXml,
     ),
+    ("tiger", "老虎 CSV", "tiger_csv", StatementPreset::TigerCsv),
+    (
+        "longbridge",
+        "长桥 CSV",
+        "longbridge_csv",
+        StatementPreset::LongbridgeCsv,
+    ),
     (
         "generic",
         "通用 CSV",
@@ -152,6 +159,29 @@ const IMPORT_PRESET_OPTIONS: &[(&str, &str, &str, StatementPreset)] = &[
         StatementPreset::GenericCsv,
     ),
 ];
+
+fn import_preset_friendly_label(preset: Option<StatementPreset>, raw: &str) -> String {
+    if let Some(p) = preset {
+        if let Some((_, label, _, _)) = IMPORT_PRESET_OPTIONS
+            .iter()
+            .find(|(_, _, _, expected)| *expected == p)
+        {
+            return (*label).to_string();
+        }
+        return match p {
+            StatementPreset::SchwabCsv => "嘉信 Schwab CSV".to_string(),
+            StatementPreset::EastMoneyCsv => "东方财富 CSV".to_string(),
+            StatementPreset::IbkrActivityCsv => "盈透 Activity CSV".to_string(),
+            _ => p.as_str().to_string(),
+        };
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        "未选择格式".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
 
 fn platform_display_label(provider: &str) -> String {
     let normalized = provider.trim().to_ascii_lowercase();
@@ -769,16 +799,46 @@ impl CenterWorkspacePanel {
         let sim_soft = Chrome::sim_accent_soft(cx);
 
         let current_import_acc = self.fields.value("form.import_account", cx);
-        let current_preset = StatementPreset::parse(&self.fields.value("form.import_preset", cx));
+        let current_preset_raw = self.fields.value("form.import_preset", cx);
+        let current_preset = StatementPreset::parse(&current_preset_raw);
+        let effective_import_acc = if !current_import_acc.trim().is_empty() {
+            Some(current_import_acc.trim().to_string())
+        } else if state.accounts.len() == 1 {
+            Some(state.accounts[0].id.clone())
+        } else {
+            None
+        };
+        let effective_account_display = effective_import_acc.as_deref().map(|id| {
+            state
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| {
+                    if a.name.trim().is_empty() {
+                        a.id.clone()
+                    } else {
+                        format!("{} ({})", a.name, a.id)
+                    }
+                })
+                .unwrap_or_else(|| id.to_string())
+        });
+        let is_friendly_preset = current_preset.is_some_and(|p| {
+            IMPORT_PRESET_OPTIONS
+                .iter()
+                .any(|(_, _, _, expected)| *expected == p)
+        });
+        let preset_label = import_preset_friendly_label(current_preset, &current_preset_raw);
+        let show_manual_import_ids =
+            state.accounts.is_empty() || !is_friendly_preset || self.data_center_show_advanced_id;
+        let hover_bg = Chrome::hover(cx);
         let has_preview = preview.is_some();
         let has_committed = state.last_import_receipt.is_some();
 
-        let (step1_fg, step1_bg) =
-            if !current_import_acc.trim().is_empty() && current_preset.is_some() {
-                (success_fg, success_bg)
-            } else {
-                (info_fg, info_bg)
-            };
+        let (step1_fg, step1_bg) = if effective_import_acc.is_some() && current_preset.is_some() {
+            (success_fg, success_bg)
+        } else {
+            (info_fg, info_bg)
+        };
         let (step2_fg, step2_bg) = if has_preview {
             (success_fg, success_bg)
         } else {
@@ -832,7 +892,7 @@ impl CenterWorkspacePanel {
                         .children(state.accounts.iter().map(|acc| {
                             let acc_id = acc.id.clone();
                             let acc_provider = acc.provider.clone();
-                            let active = current_import_acc.trim() == acc.id;
+                            let active = effective_import_acc.as_deref() == Some(acc.id.as_str());
                             let label = if acc.name.trim().is_empty() {
                                 acc.id.clone()
                             } else {
@@ -892,66 +952,143 @@ impl CenterWorkspacePanel {
                     )),
             )
             .child(
-                // Clean aligned input row (file path gets wider share)
-                h_flex()
+                // Clean file path input + active target/format summary; raw identifier boxes stay
+                // tucked away while a friendly preset pill & known account are selected.
+                v_flex()
                     .w_full()
-                    .gap_3()
-                    .items_end()
-                    .flex_wrap()
+                    .gap_2()
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(140.))
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(text_secondary)
-                                    .child(I18nCatalog::tr("form.import_account")),
-                            )
-                            .child(
-                                Input::new(self.fields.get("form.import_account"))
-                                    .small()
-                                    .accessibility_id("form.import_account")
-                                    .aria_label(I18nCatalog::tr("form.import_account")),
-                            ),
+                        h_flex().w_full().gap_3().items_end().flex_wrap().child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(260.))
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_between()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(text_secondary)
+                                                .child(I18nCatalog::tr("form.import_path")),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .id("import-active-summary")
+                                                .test_support()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .flex_wrap()
+                                                .child(match &effective_account_display {
+                                                    Some(acc_label) => status_pill(
+                                                        format!("导入至：{acc_label}"),
+                                                        info_fg,
+                                                        info_bg,
+                                                    ),
+                                                    None => status_pill(
+                                                        if state.accounts.is_empty() {
+                                                            "请先在上方创建账户"
+                                                        } else {
+                                                            "请点击上方选择目标账户"
+                                                        },
+                                                        warn_fg,
+                                                        warn_bg,
+                                                    ),
+                                                })
+                                                .child(status_pill(
+                                                    format!("格式：{preset_label}"),
+                                                    neutral_fg,
+                                                    neutral_bg,
+                                                ))
+                                                .child(
+                                                    h_flex()
+                                                        .id("import-manual-fields-toggle")
+                                                        .test_support()
+                                                        .items_center()
+                                                        .gap_0p5()
+                                                        .px_1p5()
+                                                        .py_0p5()
+                                                        .rounded(cx.theme().radius)
+                                                        .cursor_pointer()
+                                                        .text_xs()
+                                                        .text_color(caption)
+                                                        .hover(move |el| el.bg(hover_bg))
+                                                        .on_click(cx.listener(|panel, _, _, cx| {
+                                                            panel.data_center_show_advanced_id =
+                                                                !panel.data_center_show_advanced_id;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            Icon::new(if show_manual_import_ids {
+                                                                IconName::ChevronDown
+                                                            } else {
+                                                                IconName::ChevronRight
+                                                            })
+                                                            .xsmall(),
+                                                        )
+                                                        .child("自定义标识"),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    Input::new(self.fields.get("form.import_path"))
+                                        .small()
+                                        .accessibility_id("form.import_path")
+                                        .aria_label(I18nCatalog::tr("form.import_path")),
+                                ),
+                        ),
                     )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(140.))
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(text_secondary)
-                                    .child("账单格式标识"),
-                            )
-                            .child(
-                                Input::new(self.fields.get("form.import_preset"))
-                                    .small()
-                                    .accessibility_id("form.import_preset")
-                                    .aria_label(I18nCatalog::tr("form.import_preset")),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(260.))
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(text_secondary)
-                                    .child(I18nCatalog::tr("form.import_path")),
-                            )
-                            .child(
-                                Input::new(self.fields.get("form.import_path"))
-                                    .small()
-                                    .accessibility_id("form.import_path")
-                                    .aria_label(I18nCatalog::tr("form.import_path")),
-                            ),
-                    ),
+                    .when(show_manual_import_ids, |col| {
+                        col.child(
+                            h_flex()
+                                .id("import-manual-fields-row")
+                                .test_support()
+                                .w_full()
+                                .gap_3()
+                                .items_end()
+                                .flex_wrap()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(160.))
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(text_secondary)
+                                                .child(I18nCatalog::tr("form.import_account")),
+                                        )
+                                        .child(
+                                            Input::new(self.fields.get("form.import_account"))
+                                                .small()
+                                                .accessibility_id("form.import_account")
+                                                .aria_label(I18nCatalog::tr("form.import_account")),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(160.))
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(text_secondary)
+                                                .child("账单格式标识"),
+                                        )
+                                        .child(
+                                            Input::new(self.fields.get("form.import_preset"))
+                                                .small()
+                                                .accessibility_id("form.import_preset")
+                                                .aria_label(I18nCatalog::tr("form.import_preset")),
+                                        ),
+                                ),
+                        )
+                    }),
             )
             .child(
                 h_flex()
@@ -1494,7 +1631,17 @@ impl CenterWorkspacePanel {
         let result = (|| {
             let preset = StatementPreset::parse(&self.fields.value("form.import_preset", cx))
                 .ok_or_else(|| invalid("请选择支持的账单格式"))?;
-            let account = self.fields.value("form.import_account", cx);
+            let typed_account = self.fields.value("form.import_account", cx);
+            let account = if typed_account.trim().is_empty() {
+                let guard = crate::lock_or_recover(&self.state);
+                if guard.accounts.len() == 1 {
+                    guard.accounts[0].id.clone()
+                } else {
+                    return Err(invalid("请先在上方选择导入目标账户"));
+                }
+            } else {
+                typed_account
+            };
             let file = non_empty_path(
                 &self.fields.value("form.import_path", cx),
                 "请填写账单文件路径",
@@ -1642,7 +1789,8 @@ mod tests {
             );
         });
 
-        // Save account, then verify 1-click "导入账单" on the saved account card fills import_account.
+        // Save account: with 1 account and a friendly preset selected, raw preset identifier input
+        // stays tucked cleanly away while `#import-active-summary` shows the resolved account.
         click_id(cx, "account-save");
         controller
             .condition::<WorkbenchUpdated>(cx, |ctl, _| {
@@ -1650,6 +1798,15 @@ mod tests {
             })
             .await;
         assert_eq!(state.lock().unwrap().accounts[0].id, "MY-FUTU");
+        assert!(has_rendered_id(cx, "import-active-summary"));
+        assert!(
+            !has_rendered_id(cx, "import-manual-fields-row"),
+            "raw import_account/import_preset inputs should stay tucked when a friendly preset pill is selected"
+        );
+        click_id(cx, "import-manual-fields-toggle");
+        assert!(has_rendered_id(cx, "import-manual-fields-row"));
+        click_id(cx, "import-manual-fields-toggle");
+        assert!(!has_rendered_id(cx, "import-manual-fields-row"));
         click_id(cx, "account-import-MY-FUTU");
         cx.update(|_, cx| {
             let panel = center.read(cx);

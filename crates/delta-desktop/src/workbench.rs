@@ -1268,43 +1268,55 @@ impl Render for CenterWorkspacePanel {
         let guard = crate::lock_or_recover(&state_arc);
         let active_nav = guard.layout.active_nav.as_str();
 
-        let banners_el =
-            (!guard.system_states.is_empty() && active_nav != "nav.training").then(|| {
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .gap_2()
-                    .children(guard.system_states.iter().enumerate().map(|(idx, st)| {
-                        let state = st.clone();
-                        StatusBanner::new(format!("sys-banner-{idx}"), st.clone())
-                            .with_locale(Locale::ZhCn)
-                            .render_banner_with_action(
-                                cx,
-                                cx.listener(move |panel, _, window, cx| match &state {
-                                    WorkbenchSystemState::Syncing { .. } => {
-                                        panel.controller.update(cx, |ctl, cx| ctl.cancel_sync(cx))
-                                    }
-                                    WorkbenchSystemState::SaveFailed { .. } => {
-                                        panel.save_note(window, cx)
-                                    }
-                                    WorkbenchSystemState::StaleReport { .. } => {
-                                        panel.dispatch(Ok(UiAction::Refresh), window, cx)
-                                    }
-                                    WorkbenchSystemState::EmptyLibrary
-                                    | WorkbenchSystemState::PartialValuation { .. }
-                                    | WorkbenchSystemState::Offline { .. }
-                                    | WorkbenchSystemState::Cancelled { .. } => {
-                                        panel.controller.update(cx, |ctl, cx| {
-                                            ctl.navigate("nav.data_center", window, cx)
-                                        })
-                                    }
-                                    _ => panel.controller.update(cx, |ctl, cx| {
-                                        ctl.navigate("nav.settings", window, cx)
-                                    }),
-                                }),
-                            )
-                    }))
-            });
+        let visible_states: Vec<(usize, &WorkbenchSystemState)> = if active_nav == "nav.training" {
+            Vec::new()
+        } else {
+            guard
+                .system_states
+                .iter()
+                .enumerate()
+                .filter(|(_, st)| {
+                    !(active_nav == "nav.overview"
+                        && matches!(st, WorkbenchSystemState::EmptyLibrary))
+                })
+                .collect()
+        };
+        let banners_el = (!visible_states.is_empty()).then(|| {
+            v_flex()
+                .px_4()
+                .pt_3()
+                .gap_2()
+                .children(visible_states.into_iter().map(|(idx, st)| {
+                    let state = st.clone();
+                    StatusBanner::new(format!("sys-banner-{idx}"), st.clone())
+                        .with_locale(Locale::ZhCn)
+                        .render_banner_with_action(
+                            cx,
+                            cx.listener(move |panel, _, window, cx| match &state {
+                                WorkbenchSystemState::Syncing { .. } => {
+                                    panel.controller.update(cx, |ctl, cx| ctl.cancel_sync(cx))
+                                }
+                                WorkbenchSystemState::SaveFailed { .. } => {
+                                    panel.save_note(window, cx)
+                                }
+                                WorkbenchSystemState::StaleReport { .. } => {
+                                    panel.dispatch(Ok(UiAction::Refresh), window, cx)
+                                }
+                                WorkbenchSystemState::EmptyLibrary
+                                | WorkbenchSystemState::PartialValuation { .. }
+                                | WorkbenchSystemState::Offline { .. }
+                                | WorkbenchSystemState::Cancelled { .. } => {
+                                    panel.controller.update(cx, |ctl, cx| {
+                                        ctl.navigate("nav.data_center", window, cx)
+                                    })
+                                }
+                                _ => panel
+                                    .controller
+                                    .update(cx, |ctl, cx| ctl.navigate("nav.settings", window, cx)),
+                            }),
+                        )
+                }))
+        });
 
         let body: gpui_kit::AnyElement = if active_nav == "nav.market" {
             self.render_market(&guard, cx)
@@ -1361,7 +1373,7 @@ pub struct DeltaWorkbench {
     _dock_skin: Rc<DockSkin>,
     pub(crate) center_panel: Entity<CenterWorkspacePanel>,
     pub(crate) right_ai_panel: Entity<RightAiReviewPanel>,
-    _bottom_task_panel: Entity<BottomTaskStatusPanel>,
+    bottom_task_panel: Entity<BottomTaskStatusPanel>,
     pub(crate) controller: Entity<WorkbenchController>,
     pub(crate) scope_fields: FormFields,
     last_scope_descriptor: String,
@@ -1431,15 +1443,14 @@ impl DeltaWorkbench {
             if area.is_dock_open(DockPlacement::Right) != default_layout.right_ai_open {
                 area.toggle_dock(DockPlacement::Right, window, cx);
             }
-            area.set_dock(
-                DockPlacement::Bottom,
-                DockLayout::tabs().panel_view(gpui_kit::component::dock::panel_handle(bp), cx),
-                window,
-                cx,
-            );
-            area.set_dock_size(DockPlacement::Bottom, px(96.0), window, cx);
-            if area.is_dock_open(DockPlacement::Bottom) != default_layout.bottom_tasks_open {
-                area.toggle_dock(DockPlacement::Bottom, window, cx);
+            if default_layout.bottom_tasks_open {
+                area.set_dock(
+                    DockPlacement::Bottom,
+                    DockLayout::tabs().panel_view(gpui_kit::component::dock::panel_handle(bp), cx),
+                    window,
+                    cx,
+                );
+                area.set_dock_size(DockPlacement::Bottom, px(96.0), window, cx);
             }
         });
         let subscription = cx.subscribe_in(
@@ -1517,12 +1528,26 @@ impl DeltaWorkbench {
                         }
                     }
                 }
+                let bp = workbench.bottom_task_panel.clone();
                 workbench.dock_area.update(cx, |area, cx| {
                     if area.is_dock_open(DockPlacement::Right) != right {
                         area.toggle_dock(DockPlacement::Right, window, cx);
                     }
-                    if area.is_dock_open(DockPlacement::Bottom) != bottom {
-                        area.toggle_dock(DockPlacement::Bottom, window, cx);
+                    if bottom {
+                        if !area.has_dock(DockPlacement::Bottom) {
+                            area.set_dock(
+                                DockPlacement::Bottom,
+                                DockLayout::tabs()
+                                    .panel_view(gpui_kit::component::dock::panel_handle(bp), cx),
+                                window,
+                                cx,
+                            );
+                            area.set_dock_size(DockPlacement::Bottom, px(96.0), window, cx);
+                        } else if !area.is_dock_open(DockPlacement::Bottom) {
+                            area.toggle_dock(DockPlacement::Bottom, window, cx);
+                        }
+                    } else if area.has_dock(DockPlacement::Bottom) {
+                        area.remove_dock(DockPlacement::Bottom, window, cx);
                     }
                 });
                 cx.notify();
@@ -1562,7 +1587,7 @@ impl DeltaWorkbench {
             _dock_skin: dock_skin,
             center_panel,
             right_ai_panel,
-            _bottom_task_panel: bottom_task_panel,
+            bottom_task_panel,
             controller,
             scope_fields,
             last_scope_descriptor: String::new(),
@@ -3948,6 +3973,31 @@ pub mod tests {
             !crate::test_support::has_rendered_id(cx, "scope-apply"),
             "custom scope inputs must be collapsed by default"
         );
+        // Bottom dock must be completely removed (not merely collapsed) when closed so gpui-base
+        // does not reserve `CLOSED_BOTTOM_STRIP` (29px dead band), and must re-attach on toggle.
+        cx.update(|_, cx| {
+            let area = workbench.read(cx).dock_area.read(cx);
+            assert!(!area.has_dock(DockPlacement::Bottom));
+            assert!(!area.is_dock_open(DockPlacement::Bottom));
+        });
+        click_control(cx, "dock-toggle-tasks");
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+        cx.update(|_, cx| {
+            let area = workbench.read(cx).dock_area.read(cx);
+            assert!(area.has_dock(DockPlacement::Bottom));
+            assert!(area.is_dock_open(DockPlacement::Bottom));
+        });
+        click_control(cx, "dock-toggle-tasks");
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+        cx.update(|_, cx| {
+            let area = workbench.read(cx).dock_area.read(cx);
+            assert!(!area.has_dock(DockPlacement::Bottom));
+            assert!(!area.is_dock_open(DockPlacement::Bottom));
+        });
         click_control(cx, "scope-preset-1m");
         controller
             .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())

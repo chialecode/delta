@@ -158,11 +158,13 @@ impl CenterWorkspacePanel {
                     .min_w(px(0.))
                     .h_full()
                     .overflow_y_scroll()
-                    .p_3()
-                    .gap_2p5()
+                    .p_2p5()
+                    .gap_2()
                     .child(self.render_quote_header(state, cx))
                     .child(
                         v_flex()
+                            .id("market-chart-card")
+                            .flex_none()
                             .w_full()
                             .bg(Chrome::surface(cx))
                             .border_1()
@@ -171,7 +173,7 @@ impl CenterWorkspacePanel {
                             .overflow_hidden()
                             .child(self.render_chart_toolbar(state, cx))
                             .child(if let Some(chart) = chart_element {
-                                div().w_full().p_2p5().child(chart).into_any_element()
+                                div().w_full().p_2().child(chart).into_any_element()
                             } else {
                                 v_flex()
                                     .w_full()
@@ -604,10 +606,10 @@ impl CenterWorkspacePanel {
         let last_bar = slice.and_then(|slice| slice.bars.last());
         let stat = |label: &'static str, value: String| {
             h_flex()
-                .w(px(120.))
+                .w(px(96.))
                 .justify_between()
                 .items_center()
-                .gap_2()
+                .gap_1p5()
                 .child(div().text_xs().text_color(caption).child(label))
                 .child(
                     div()
@@ -627,9 +629,9 @@ impl CenterWorkspacePanel {
         h_flex()
             .id("market-quote-header")
             .w_full()
-            .px_4()
-            .py_2p5()
-            .gap_5()
+            .px_3()
+            .py_2()
+            .gap_3()
             .items_center()
             .justify_between()
             .flex_wrap()
@@ -640,10 +642,10 @@ impl CenterWorkspacePanel {
             .rounded(cx.theme().radius_lg)
             .child(
                 v_flex()
-                    .gap_1()
+                    .gap_0p5()
                     .child(
                         h_flex()
-                            .gap_2()
+                            .gap_1p5()
                             .items_center()
                             .child(
                                 div()
@@ -675,13 +677,13 @@ impl CenterWorkspacePanel {
                     )
                     .child(
                         h_flex()
-                            .gap_2p5()
+                            .gap_2()
                             .items_center()
                             .flex_wrap()
                             .child(
                                 div()
                                     .font_family(mono_font.clone())
-                                    .text_size(px(26.))
+                                    .text_size(px(24.))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(change_fg)
                                     .child(close_text),
@@ -690,7 +692,7 @@ impl CenterWorkspacePanel {
                                 h_flex()
                                     .flex_none()
                                     .items_center()
-                                    .px_2p5()
+                                    .px_2()
                                     .py_0p5()
                                     .rounded(px(999.))
                                     .bg(change_bg)
@@ -709,7 +711,7 @@ impl CenterWorkspacePanel {
                     .child(
                         h_flex()
                             .flex_wrap()
-                            .gap_x_4()
+                            .gap_x_3()
                             .gap_y_1()
                             .child(stat(
                                 I18nCatalog::tr("market.open"),
@@ -724,7 +726,7 @@ impl CenterWorkspacePanel {
                     .child(
                         h_flex()
                             .flex_wrap()
-                            .gap_x_4()
+                            .gap_x_3()
                             .gap_y_1()
                             .child(stat(
                                 I18nCatalog::tr("market.volume"),
@@ -782,9 +784,9 @@ impl CenterWorkspacePanel {
             .child(
                 h_flex()
                     .w_full()
-                    .px_3()
-                    .py_1p5()
-                    .gap_1p5()
+                    .px_2p5()
+                    .py_1()
+                    .gap_1()
                     .flex_wrap()
                     .items_center()
                     .child(filter_pill(
@@ -996,9 +998,10 @@ impl CenterWorkspacePanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         h_flex()
+            .flex_none()
             .w_full()
             .px_3()
-            .py_2()
+            .py_1p5()
             .gap_1p5()
             .flex_wrap()
             .items_center()
@@ -1088,10 +1091,14 @@ mod tests {
                 cx,
             )
         });
-        cx.simulate_resize(size(px(1400.), px(960.)));
-        let (controller, state) = cx.update(|_, cx| {
+        cx.simulate_resize(size(px(920.), px(600.)));
+        let (controller, center, state) = cx.update(|_, cx| {
             let view = workbench.read(cx);
-            (view.controller.clone(), Arc::clone(view.shared_state()))
+            (
+                view.controller.clone(),
+                view.center_panel.clone(),
+                Arc::clone(view.shared_state()),
+            )
         });
         controller
             .condition::<WorkbenchUpdated>(cx, |ctl, _| {
@@ -1103,6 +1110,24 @@ mod tests {
         controller
             .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
             .await;
+
+        // Verify K-line chart is never crushed by flexbox shrinking even at 150% DPI (~920x600 logical px).
+        cx.update(|window, cx| {
+            use gpui_kit::test::TestWindowExt as _;
+            window.render_frame(cx);
+            let chart_bounds = window.find("kline-main-chart").bounds();
+            assert!(
+                chart_bounds.size.height >= px(440.),
+                "KlineChartView must keep uncrushed full height (got {:?})",
+                chart_bounds.size.height
+            );
+            let plot_bounds = center.read(cx).plot_bounds.lock().unwrap().unwrap();
+            assert!(
+                plot_bounds.size.height >= px(210.),
+                "candlestick plot must not be clipped (got {:?})",
+                plot_bounds.size.height
+            );
+        });
 
         assert!(has_rendered_id(cx, "chart-ind-sma"));
         assert!(has_rendered_id(cx, "chart-ind-ema"));

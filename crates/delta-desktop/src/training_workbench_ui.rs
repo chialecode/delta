@@ -1979,7 +1979,7 @@ impl CenterWorkspacePanel {
                 })
                 .when(preparing && early_1d_ready, |box_el| {
                     let callout_text = SharedString::from(
-                        "日线 (1d) 已准备就绪！你现在就可以直接点击「新一局 · 日线 1d」开始练习，4小时与1小时数据将在后台继续准备，互不干扰。",
+                        "日线 (1d) 已准备就绪！你现在就可以直接点击「立即开局 (1d)」或下方「新一局 · 比特币 日线 (1d)」开始练习，4小时与1小时数据将在后台继续准备，互不干扰。",
                     );
                     box_el.child(
                         h_flex()
@@ -1991,18 +1991,49 @@ impl CenterWorkspacePanel {
                             .py_2()
                             .gap_2()
                             .items_center()
+                            .justify_between()
+                            .flex_wrap()
                             .rounded(cx.theme().radius)
                             .bg(success_bg)
                             .border_1()
                             .border_color(success_fg.opacity(0.35))
-                            .child(status_pill("可立即开局", success_fg, cx.theme().background))
                             .child(
-                                div()
+                                h_flex()
                                     .flex_1()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(success_fg)
-                                    .child(callout_text.clone()),
+                                    .min_w(px(220.))
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(status_pill(
+                                        "可立即开局",
+                                        success_fg,
+                                        cx.theme().background,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(200.))
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(success_fg)
+                                            .child(callout_text.clone()),
+                                    ),
+                            )
+                            .child(
+                                Button::new("trn-1d-early-start-btn")
+                                    .xsmall()
+                                    .primary()
+                                    .label("立即开局 (1d)")
+                                    .on_click(cx.listener(move |panel, _, window, cx| {
+                                        panel.dispatch_training(
+                                            Ok(TrainingUiAction::StartDefaultRun {
+                                                timeframe: Timeframe::D1,
+                                                hidden_mode: hidden,
+                                            }),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
                             )
                             .test_text(callout_text),
                     )
@@ -2156,6 +2187,7 @@ impl CenterWorkspacePanel {
                     .min_w(px(210.))
                     .p_2p5()
                     .gap_1p5()
+                    .justify_between()
                     .bg(Chrome::canvas(cx))
                     .border_1()
                     .border_color(Chrome::border_subtle(cx))
@@ -2192,6 +2224,7 @@ impl CenterWorkspacePanel {
             .aria_label(status_summary.clone())
             .w_full()
             .gap_2()
+            .items_stretch()
             .flex_wrap()
             .children(stage_cards)
             .test_text(status_summary);

@@ -417,7 +417,8 @@ impl CenterWorkspacePanel {
                         .child(
                             h_flex()
                                 .w_full()
-                                .gap_2()
+                                .gap_x_4()
+                                .gap_y_2()
                                 .items_center()
                                 .flex_wrap()
                                 .child(
@@ -434,7 +435,6 @@ impl CenterWorkspacePanel {
                                         )
                                         .children(account_pills),
                                 )
-                                .child(div().w(px(1.)).h(px(14.)).bg(cx.theme().border))
                                 .child(
                                     h_flex()
                                         .gap_1p5()

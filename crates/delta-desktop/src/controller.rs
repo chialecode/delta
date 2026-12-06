@@ -562,6 +562,14 @@ impl WorkbenchController {
                         | crate::training_ui::TrainingUiAction::PollPrepareJob
                 )
         );
+        let is_start_default_run = matches!(
+            &action,
+            UiAction::Training(t)
+                if matches!(
+                    t.as_ref(),
+                    crate::training_ui::TrainingUiAction::StartDefaultRun { .. }
+                )
+        );
         let is_save_note_action = matches!(action, UiAction::SaveNote(_));
         let note_switch = matches!(
             action,
@@ -634,7 +642,11 @@ impl WorkbenchController {
                         completed.active_sync_job = current.active_sync_job;
                         completed.last_job_snapshot = current.last_job_snapshot.clone();
                     }
-                    if !is_prepare_action || result.is_err() {
+                    let preserve_live_prepare = !is_prepare_action
+                        || result.is_err()
+                        || (is_start_default_run
+                            && completed.training.prepare_job == original.training.prepare_job);
+                    if preserve_live_prepare {
                         completed.training.prepare_job = current.training.prepare_job;
                         completed.training.prepare_snapshot =
                             current.training.prepare_snapshot.clone();
