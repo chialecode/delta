@@ -148,8 +148,8 @@ impl Default for WorkbenchLayoutConfig {
         Self {
             version: LAYOUT_SCHEMA_VERSION,
             active_nav: "nav.overview".to_string(),
-            right_ai_open: true,
-            bottom_tasks_open: true,
+            right_ai_open: false,
+            bottom_tasks_open: false,
             color_convention: MarketColorConvention::RedUpGreenDown,
             locale: Locale::ZhCn,
             report_currency: "USD".to_string(),
@@ -1035,6 +1035,7 @@ pub struct CenterWorkspacePanel {
     pub(crate) state: Arc<Mutex<WorkbenchSharedState>>,
     pub(crate) controller: Entity<WorkbenchController>,
     pub(crate) fields: FormFields,
+    pub(crate) scope_fields: FormFields,
     pub(crate) note_body: Entity<TextareaState>,
     pub(crate) autosave_task: Option<Task<()>>,
     pub(crate) applied_settings: Option<(String, String)>,
@@ -1051,12 +1052,29 @@ pub struct CenterWorkspacePanel {
     pub(crate) training_ticker: Option<Task<()>>,
     pub(crate) training_play_last: Option<std::time::Instant>,
     pub(crate) training_prepare_last: Option<std::time::Instant>,
+    // Local progressive-disclosure UI toggles owned by the center workspace and page modules.
+    pub(crate) scope_show_custom: bool,
+    #[allow(dead_code)]
+    pub(crate) data_center_show_account_form: bool,
+    #[allow(dead_code)]
+    pub(crate) data_center_show_advanced_id: bool,
+    #[allow(dead_code)]
+    pub(crate) data_center_show_portfolios: bool,
+    #[allow(dead_code)]
+    pub(crate) data_center_selected_platform: String,
+    #[allow(dead_code)]
+    pub(crate) settings_show_ai_advanced: bool,
+    #[allow(dead_code)]
+    pub(crate) journal_show_structured: bool,
+    #[allow(dead_code)]
+    pub(crate) market_show_raw_indicators: bool,
 }
 
 impl CenterWorkspacePanel {
-    pub fn new(
+    pub(crate) fn new(
         state: Arc<Mutex<WorkbenchSharedState>>,
         controller: Entity<WorkbenchController>,
+        scope_fields: FormFields,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1151,6 +1169,7 @@ impl CenterWorkspacePanel {
             state,
             controller,
             fields,
+            scope_fields,
             note_body,
             autosave_task: None,
             applied_settings: None,
@@ -1166,6 +1185,14 @@ impl CenterWorkspacePanel {
             training_ticker: None,
             training_play_last: None,
             training_prepare_last: None,
+            scope_show_custom: false,
+            data_center_show_account_form: false,
+            data_center_show_advanced_id: false,
+            data_center_show_portfolios: false,
+            data_center_selected_platform: String::new(),
+            settings_show_ai_advanced: false,
+            journal_show_structured: false,
+            market_show_raw_indicators: false,
         }
     }
 
@@ -1299,12 +1326,15 @@ impl Render for CenterWorkspacePanel {
             scroll.into_any_element()
         };
 
+        let scope_bar_el = self.render_contextual_scope_bar(&guard, cx);
+
         v_flex()
             .id("center-workspace-root")
             .test_support()
             .aria_label(format!("ActiveView:{active_nav}"))
             .size_full()
             .bg(Chrome::canvas(cx))
+            .when_some(scope_bar_el, |root, bar| root.child(bar))
             .when_some(banners_el, |root, banners| root.child(banners))
             .child(body)
     }
@@ -1342,9 +1372,20 @@ impl DeltaWorkbench {
                 .expect("initialize WorkbenchSharedState"),
         ));
         let controller = cx.new(|_| WorkbenchController::new(Arc::clone(&shared)));
+        let scope_fields = FormFields::new(
+            &[
+                ("form.scope_target", "all"),
+                ("form.scope_start", ""),
+                ("form.scope_end", &as_of_date.to_string()),
+            ],
+            window,
+            cx,
+        );
         let s1 = Arc::clone(&shared);
-        let center_panel =
-            cx.new(|cx| CenterWorkspacePanel::new(s1, controller.clone(), window, cx));
+        let scope_for_center = scope_fields.clone();
+        let center_panel = cx.new(|cx| {
+            CenterWorkspacePanel::new(s1, controller.clone(), scope_for_center, window, cx)
+        });
         let s2 = Arc::clone(&shared);
         let right_ai_panel =
             cx.new(|cx| RightAiReviewPanel::new(s2, controller.clone(), window, cx));
@@ -1355,6 +1396,7 @@ impl DeltaWorkbench {
             DockSkin::dock_area("delta-workbench-dock", Some(1), window, cx);
         dock_skin.set_panel_style(PanelStyle::Auto, cx);
 
+        let default_layout = WorkbenchLayoutConfig::default();
         let cp = center_panel.clone();
         let rp = right_ai_panel.clone();
         let bp = bottom_task_panel.clone();
@@ -1370,8 +1412,8 @@ impl DeltaWorkbench {
                 window,
                 cx,
             );
-            area.set_dock_size(DockPlacement::Right, px(320.0), window, cx);
-            if !area.is_dock_open(DockPlacement::Right) {
+            area.set_dock_size(DockPlacement::Right, px(340.0), window, cx);
+            if area.is_dock_open(DockPlacement::Right) != default_layout.right_ai_open {
                 area.toggle_dock(DockPlacement::Right, window, cx);
             }
             area.set_dock(
@@ -1381,20 +1423,10 @@ impl DeltaWorkbench {
                 cx,
             );
             area.set_dock_size(DockPlacement::Bottom, px(96.0), window, cx);
-            if !area.is_dock_open(DockPlacement::Bottom) {
+            if area.is_dock_open(DockPlacement::Bottom) != default_layout.bottom_tasks_open {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
             }
         });
-
-        let scope_fields = FormFields::new(
-            &[
-                ("form.scope_target", "all"),
-                ("form.scope_start", ""),
-                ("form.scope_end", &as_of_date.to_string()),
-            ],
-            window,
-            cx,
-        );
         let subscription = cx.subscribe_in(
             &controller,
             window,
@@ -1483,21 +1515,29 @@ impl DeltaWorkbench {
         );
         let tick_controller = controller.clone();
         let executor = cx.background_executor().clone();
-        let poll_task = cx.spawn_in(window, async move |workbench, cx| loop {
-            executor.timer(Duration::from_millis(100)).await;
-            if tick_controller
-                .update_in(cx, |ctl, window, cx| {
-                    ctl.poll_sync(window, cx);
-                    ctl.poll_ai_stream(cx);
-                })
-                .is_err()
-                || workbench
-                    .update_in(cx, |workbench, window, cx| {
-                        workbench.tick_lifecycle(window, cx)
+        let poll_task = cx.spawn_in(window, async move |workbench, cx| {
+            let mut prepare_tick: u8 = 0;
+            loop {
+                executor.timer(Duration::from_millis(100)).await;
+                prepare_tick = (prepare_tick + 1) % 3;
+                let poll_prepare_now = prepare_tick == 0;
+                if tick_controller
+                    .update_in(cx, |ctl, window, cx| {
+                        ctl.poll_sync(window, cx);
+                        if poll_prepare_now {
+                            ctl.poll_prepare(window, cx);
+                        }
+                        ctl.poll_ai_stream(cx);
                     })
                     .is_err()
-            {
-                break;
+                    || workbench
+                        .update_in(cx, |workbench, window, cx| {
+                            workbench.tick_lifecycle(window, cx)
+                        })
+                        .is_err()
+                {
+                    break;
+                }
             }
         });
         controller.update(cx, |ctl, cx| ctl.dispatch(UiAction::Initialize, window, cx));
@@ -2592,6 +2632,7 @@ pub mod tests {
             .condition::<WorkbenchUpdated>(cx, |ctl, _| !ctl.busy)
             .await;
         assert_eq!(state.lock().unwrap().layout.active_nav, "nav.journal");
+        click_control(cx, "scope-custom-toggle");
         cx.update(|window, cx| {
             let body = center.read(cx).note_body.clone();
             let focus = body.read(cx).focus_handle(cx);
@@ -2896,6 +2937,10 @@ pub mod tests {
                 .len(),
             2
         );
+        click_control(cx, "dock-toggle-ai");
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| !ctl.busy)
+            .await;
         cx.update(|window, cx| {
             let question = ai.read(cx).question.clone();
             question.read(cx).focus_handle(cx).focus(window, cx);
@@ -3834,6 +3879,94 @@ pub mod tests {
         assert!(fallback.is_none());
         assert_eq!(reloaded.theme_mode, ThemePreference::Dark);
         assert_eq!(reloaded.settings_tab, SettingsTab::AiModel);
+        assert_eq!(count_visible_windows_for_current_process(), 0);
+
+        cx.update(|window, _| window.remove_window());
+        host.shutdown().unwrap();
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[gpui_kit::test]
+    async fn contextual_scope_bar_renders_only_on_data_pages_and_presets_apply_immediately(
+        cx: &mut TestAppContext,
+    ) {
+        apply_process_quiet_guards();
+        let cfg = WorkbenchLayoutConfig::default();
+        assert!(!cfg.right_ai_open);
+        assert!(!cfg.bottom_tasks_open);
+
+        let tmp = temp_test_dir("contextual_scope_bar");
+        let paths = resolve_app_paths(Some(BuildChannel::Source), Some(&tmp)).unwrap();
+        let mut svc = AppService::open(paths, "USD", "USD", "UTC", true).unwrap();
+        seed_ac02_fixture_in_service(&mut svc).unwrap();
+        let host = AppHost::from_service(svc);
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
+        cx.update(gpui_kit::init);
+        let (workbench, cx) = cx.add_window_view(|window, cx| {
+            DeltaWorkbench::new(host.clone(), tmp.clone(), as_of, window, cx)
+        });
+        let (controller, state) = cx.update(|_, cx| {
+            let view = workbench.read(cx);
+            (view.controller.clone(), Arc::clone(view.shared_state()))
+        });
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| {
+                !ctl.busy && ctl.state.lock().unwrap().overview.is_some()
+            })
+            .await;
+
+        assert!(crate::test_support::has_rendered_id(
+            cx,
+            "contextual-scope-bar"
+        ));
+        assert!(crate::test_support::has_rendered_id(cx, "dock-toggle-ai"));
+        assert!(crate::test_support::has_rendered_id(cx, "theme-toggle"));
+        assert!(
+            !crate::test_support::has_rendered_id(cx, "scope-apply"),
+            "custom scope inputs must be collapsed by default"
+        );
+        click_control(cx, "scope-preset-1m");
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+        assert_eq!(
+            state.lock().unwrap().scope.start_date,
+            Some(NaiveDate::from_ymd_opt(2025, 12, 16).unwrap())
+        );
+        click_control(cx, "scope-preset-all");
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+        assert_eq!(state.lock().unwrap().scope.start_date, None);
+
+        // Other data pages (Assets, Journal) also show the contextual scope bar.
+        for nav_btn in ["nav-btn-nav-assets", "nav-btn-nav-journal"] {
+            click_control(cx, nav_btn);
+            controller
+                .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+                .await;
+            assert!(
+                crate::test_support::has_rendered_id(cx, "contextual-scope-bar"),
+                "contextual-scope-bar should be visible on {nav_btn}"
+            );
+        }
+
+        // Non-data pages (Settings, Training, Market, Data Center) must NOT render the scope bar.
+        for nav_btn in [
+            "nav-btn-nav-settings",
+            "nav-btn-nav-training",
+            "nav-btn-nav-market",
+            "nav-btn-nav-data_center",
+        ] {
+            click_control(cx, nav_btn);
+            controller
+                .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+                .await;
+            assert!(
+                !crate::test_support::has_rendered_id(cx, "contextual-scope-bar"),
+                "contextual-scope-bar should be hidden on {nav_btn}"
+            );
+        }
         assert_eq!(count_visible_windows_for_current_process(), 0);
 
         cx.update(|window, _| window.remove_window());

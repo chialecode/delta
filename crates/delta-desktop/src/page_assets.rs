@@ -266,7 +266,7 @@ impl CenterWorkspacePanel {
                     .child(I18nCatalog::tr("form.manual_valuation")),
             )
             .child(self.fields.row(&[
-                "form.account_id",
+                "form.asset_account_id",
                 "form.asset_id",
                 "form.value",
                 "form.currency",
@@ -403,7 +403,7 @@ impl CenterWorkspacePanel {
 
     fn manual_valuation(&self, liability: bool, window: &mut Window, cx: &mut Context<Self>) {
         let result = (|| {
-            let account = self.fields.value("form.account_id", cx);
+            let account = self.fields.value("form.asset_account_id", cx);
             let asset = self.fields.value("form.asset_id", cx);
             Ok(UiAction::ManualValuation(ManualValuation {
                 id: format!("manual:{account}:{asset}"),

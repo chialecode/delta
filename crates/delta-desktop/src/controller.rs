@@ -225,6 +225,25 @@ impl WorkbenchController {
                 state.note_editor.status = delta_app::AutosaveStatus::Saving;
             }
         }
+        if matches!(
+            &action,
+            UiAction::Training(t)
+                if matches!(
+                    t.as_ref(),
+                    crate::training_ui::TrainingUiAction::RefreshTrainingDataStatus
+                )
+        ) {
+            self.queue.retain(|pending| {
+                !matches!(
+                    pending,
+                    UiAction::Training(t)
+                        if matches!(
+                            t.as_ref(),
+                            crate::training_ui::TrainingUiAction::RefreshTrainingDataStatus
+                        )
+                )
+            });
+        }
         self.queue.push_back(action);
         self.pump(window, cx);
     }
@@ -276,6 +295,29 @@ impl WorkbenchController {
         crate::lock_or_recover(&self.state).layout.settings_tab = tab;
         cx.emit(WorkbenchUpdated);
         self.dispatch(UiAction::SaveLayout, window, cx);
+    }
+
+    /// Navigate directly to `nav.settings` on a specific sidebar category (e.g. AI model setup CTA).
+    pub fn navigate_to_settings_tab(
+        &mut self,
+        tab: crate::workbench::SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigation_revision += 1;
+        {
+            let mut state = crate::lock_or_recover(&self.state);
+            state.layout.active_nav = "nav.settings".to_string();
+            state.layout.settings_tab = tab;
+        }
+        cx.emit(WorkbenchUpdated);
+        self.dispatch(UiAction::SaveLayout, window, cx);
+    }
+
+    /// Switch the active sub-tab inside `nav.assets`.
+    pub fn set_assets_tab(&mut self, tab: crate::workbench::AssetsSubTab, cx: &mut Context<Self>) {
+        crate::lock_or_recover(&self.state).assets_sub_tab = tab;
+        cx.emit(WorkbenchUpdated);
     }
 
     pub fn change_scope(
@@ -350,6 +392,106 @@ impl WorkbenchController {
         cx.emit(WorkbenchUpdated);
     }
 
+    /// Cancel an active training data preparation job cleanly without touching SQLite locks.
+    pub fn cancel_prepare(&mut self, cx: &mut Context<Self>) {
+        let mut state = crate::lock_or_recover(&self.state);
+        if let Some(job) = state.training.prepare_job {
+            match state.host.cancel_job(job) {
+                Ok(snapshot) => {
+                    state.training.prepare_snapshot = Some(snapshot);
+                    state.ui_notice = "已接受取消训练数据准备，正在收回后台资源…".into();
+                }
+                Err(error) => {
+                    state.training.prepare_last_error = Some(error.clone());
+                    state.ui_error = Some(error);
+                }
+            }
+        }
+        drop(state);
+        cx.emit(WorkbenchUpdated);
+    }
+
+    /// Lock-free foreground polling of the active training data preparation job.
+    /// Updates `training.prepare_snapshot` & `prepare_phase` directly in memory and dispatches
+    /// `RefreshTrainingDataStatus` only when newly published bars/stages change readiness.
+    pub fn poll_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut state = crate::lock_or_recover(&self.state);
+        let Some(job) = state.training.prepare_job else {
+            return;
+        };
+        match state.host.poll_job_throttled(job) {
+            Ok(snapshot) => {
+                let prev = state.training.prepare_snapshot.as_ref();
+                let published_grew = prev.is_none_or(|old| {
+                    snapshot.progress.records_published > old.progress.records_published
+                });
+                let ready_changed = prev.is_none_or(|old| {
+                    old.progress.stages.len() != snapshot.progress.stages.len()
+                        || old
+                            .progress
+                            .stages
+                            .iter()
+                            .zip(snapshot.progress.stages.iter())
+                            .any(|(a, b)| a.ready_to_train != b.ready_to_train)
+                });
+                let phase_changed = snapshot.progress.phase != state.training.prepare_phase;
+                let changed = snapshot.worker_finished
+                    || prev.is_none_or(|old| {
+                        old.state != snapshot.state
+                            || old.progress != snapshot.progress
+                            || (old.elapsed_ms / 1000) != (snapshot.elapsed_ms / 1000)
+                    });
+                let finished = snapshot.worker_finished;
+                let needs_status_refresh =
+                    finished || published_grew || ready_changed || phase_changed;
+
+                state.training.prepare_phase = snapshot.progress.phase.clone();
+                if !snapshot.progress.detail.is_empty() && !finished {
+                    state.ui_notice = snapshot.progress.detail.clone();
+                } else if !snapshot.progress.phase.is_empty() && !finished {
+                    state.ui_notice = format!("训练数据准备中：{}", snapshot.progress.phase);
+                }
+                if finished {
+                    state.training.prepare_job = None;
+                    match &snapshot.state {
+                        JobState::Succeeded => {
+                            state.training.prepare_last_error = None;
+                            state.ui_notice = "比特币训练数据已准备好，可以开始新一局".into();
+                        }
+                        JobState::Failed(e) | JobState::Cancelled(e) | JobState::TimedOut(e) => {
+                            state.training.prepare_last_error = Some(e.clone());
+                            state.ui_notice = format!(
+                                "训练数据准备未完成：{}（可重试，已完成的批次保留）",
+                                e.message
+                            );
+                        }
+                        JobState::Running => {}
+                    }
+                }
+                state.training.prepare_snapshot = Some(snapshot);
+                drop(state);
+                if changed {
+                    cx.emit(WorkbenchUpdated);
+                }
+                if needs_status_refresh {
+                    self.dispatch(
+                        UiAction::Training(Box::new(
+                            crate::training_ui::TrainingUiAction::RefreshTrainingDataStatus,
+                        )),
+                        window,
+                        cx,
+                    );
+                }
+            }
+            Err(error) => {
+                state.training.prepare_last_error = Some(error.clone());
+                state.ui_error = Some(error);
+                drop(state);
+                cx.emit(WorkbenchUpdated);
+            }
+        }
+    }
+
     pub fn poll_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut state = crate::lock_or_recover(&self.state);
         if let Some(id) = state.active_sync_job {
@@ -410,6 +552,16 @@ impl WorkbenchController {
         }
         let original = working.clone();
         let is_sync_action = matches!(action, UiAction::Sync(_));
+        let is_prepare_action = matches!(
+            &action,
+            UiAction::Training(t)
+                if matches!(
+                    t.as_ref(),
+                    crate::training_ui::TrainingUiAction::PrepareDefaultData
+                        | crate::training_ui::TrainingUiAction::StartDefaultRun { .. }
+                        | crate::training_ui::TrainingUiAction::PollPrepareJob
+                )
+        );
         let is_save_note_action = matches!(action, UiAction::SaveNote(_));
         let note_switch = matches!(
             action,
@@ -481,6 +633,14 @@ impl WorkbenchController {
                     if !is_sync_action || result.is_err() {
                         completed.active_sync_job = current.active_sync_job;
                         completed.last_job_snapshot = current.last_job_snapshot.clone();
+                    }
+                    if !is_prepare_action || result.is_err() {
+                        completed.training.prepare_job = current.training.prepare_job;
+                        completed.training.prepare_snapshot =
+                            current.training.prepare_snapshot.clone();
+                        completed.training.prepare_phase = current.training.prepare_phase.clone();
+                        completed.training.prepare_last_error =
+                            current.training.prepare_last_error.clone();
                     }
                     if controller.chart_revision != chart_revision {
                         completed.kline_viewport = current.kline_viewport.clone();

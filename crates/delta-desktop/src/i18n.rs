@@ -126,6 +126,7 @@ fn form_copy(key: &str) -> Option<(&'static str, &'static str)> {
         "form.sync_start" => ("开始日期", "Start date"),
         "form.sync_end" => ("结束日期（不含）", "End date (exclusive)"),
         "form.manual_valuation" => ("手工资产与负债估值", "Manual assets and liabilities"),
+        "form.asset_account_id" => ("所属账户", "Account"),
         "form.asset_id" => ("资产或负债名称", "Asset or liability"),
         "form.value" => ("估值金额", "Value"),
         "form.currency" => ("币种", "Currency"),

@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use crate::{controller::UiAction, i18n::I18nCatalog, workbench::CenterWorkspacePanel};
 
+#[derive(Clone)]
 pub(crate) struct FormFields(BTreeMap<&'static str, Entity<InputState>>);
 
 impl FormFields {
@@ -124,6 +125,7 @@ pub(crate) const CENTER_FIELDS: &[(&str, &str)] = &[
     ("form.sync_symbols", ""),
     ("form.sync_start", "2026-01-01"),
     ("form.sync_end", ""),
+    ("form.asset_account_id", ""),
     ("form.asset_id", ""),
     ("form.value", ""),
     ("form.currency", "USD"),

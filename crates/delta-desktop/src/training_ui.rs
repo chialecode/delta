@@ -190,9 +190,15 @@ pub struct TrainingUiState {
     pub aggregated: Option<delta_app::TrainingAggregatedViewDto>,
     pub data_status: Option<delta_app::TrainingDataStatusDto>,
     pub prepare_job: Option<delta_app::JobId>,
+    /// Latest polled snapshot of the training data preparation job (with granular progress & stages).
+    pub prepare_snapshot: Option<delta_app::JobSnapshot>,
+    /// Last terminal error when training data preparation failed, cancelled, or timed out.
+    pub prepare_last_error: Option<ErrorEnvelope>,
     /// Last reported preparation phase; a change means a batch finished, so readiness is
     /// re-read and timeframes that are ready can start while later batches still run.
     pub prepare_phase: String,
+    /// Whether the advanced parameters section in the New Training Run dialog is expanded.
+    pub show_advanced_new_run: bool,
     pub side_panel: TrainingSidePanel,
 }
 
@@ -284,6 +290,7 @@ pub enum TrainingUiAction {
     },
     PrepareDefaultData,
     PollPrepareJob,
+    RefreshTrainingDataStatus,
     /// Quick buy/sell at the visible close (only from a mouse click on the ledger buttons).
     QuickTrade {
         run_id: String,
@@ -336,6 +343,9 @@ pub(crate) fn preserve_training_draft_edits(
     }
     if original.self_eval_draft != current.self_eval_draft {
         completed.self_eval_draft = current.self_eval_draft.clone();
+    }
+    if original.show_advanced_new_run != current.show_advanced_new_run {
+        completed.show_advanced_new_run = current.show_advanced_new_run;
     }
     // Workbench UI edits made while an action ran (tool, toggles, proportions, locks) win
     // ONLY when the completed action stayed on the same active run, and are merged field-by-field
@@ -634,13 +644,26 @@ fn apply_m5_training_action(
                     std::time::Duration::from_secs(30 * 60),
                 )?;
                 state.training.prepare_job = Some(job);
+                state.training.prepare_last_error = None;
+                state.training.prepare_phase.clear();
+                state.training.prepare_snapshot = state.host.poll_job_throttled(job).ok();
             }
-            state.ui_notice = "正在准备比特币训练数据（币安为主、欧易核验）".into();
+            state.ui_notice = "正在准备比特币训练数据（Binance 公开行情 + OKX 交叉核验）".into();
+        }
+        TrainingUiAction::RefreshTrainingDataStatus => {
+            state.training.data_status = Some(
+                state
+                    .host
+                    .training_data_status(delta_app::DEFAULT_TRAINING_INSTRUMENT, true)?,
+            );
         }
         TrainingUiAction::PollPrepareJob => {
             if let Some(job) = state.training.prepare_job {
                 let snap = state.host.poll_job_throttled(job)?;
-                if !snap.progress.phase.is_empty() {
+                state.training.prepare_snapshot = Some(snap.clone());
+                if !snap.progress.detail.is_empty() {
+                    state.ui_notice = snap.progress.detail.clone();
+                } else if !snap.progress.phase.is_empty() {
                     state.ui_notice = format!("训练数据准备中：{}", snap.progress.phase);
                 }
                 if snap.progress.phase != state.training.prepare_phase && !snap.worker_finished {
@@ -662,14 +685,18 @@ fn apply_m5_training_action(
                     );
                     state.ui_notice = match &snap.state {
                         delta_app::JobState::Succeeded => {
+                            state.training.prepare_last_error = None;
                             "比特币训练数据已准备好，可以开始新一局".into()
                         }
                         delta_app::JobState::Failed(e)
                         | delta_app::JobState::Cancelled(e)
-                        | delta_app::JobState::TimedOut(e) => format!(
-                            "训练数据准备未完成：{}（可重试，已完成的批次保留）",
-                            e.message
-                        ),
+                        | delta_app::JobState::TimedOut(e) => {
+                            state.training.prepare_last_error = Some(e.clone());
+                            format!(
+                                "训练数据准备未完成：{}（可重试，已完成的批次保留）",
+                                e.message
+                            )
+                        }
                         delta_app::JobState::Running => state.ui_notice.clone(),
                     };
                 }

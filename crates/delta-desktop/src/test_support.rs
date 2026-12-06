@@ -43,7 +43,9 @@ pub(crate) fn has_rendered_id(cx: &mut gpui_kit::VisualTestContext, id: &str) ->
     let id_str = SharedString::from(id.to_string());
     cx.update(move |window, cx| {
         window.render_frame(cx);
-        let bounds = window.find(id_str.clone()).bounds();
-        bounds.size.width > px(0.) && bounds.size.height > px(0.)
+        window.try_find(id_str.clone()).is_some_and(|el| {
+            let bounds = el.bounds();
+            bounds.size.width > px(0.) && bounds.size.height > px(0.)
+        })
     })
 }
