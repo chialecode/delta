@@ -1,5 +1,7 @@
 # DELTA
 
+[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
+
 **以本地自动化金融数据底座与个人资产账本为基础、以投资决策复盘为核心的桌面工作台。**
 
 DELTA = **Delta + Evaluation + Ledger + Training + Analyzer**。
@@ -70,4 +72,4 @@ cargo run -p delta-cli --locked -- verify-stage --stage M3 --plan-version 1.0 --
 
 ## 许可
 
-项目自有源码和文档采用 [Apache-2.0](LICENSE)；第三方依赖保留各自的许可和通知，锁文件盘点见 [依赖许可证据](docs/evidence/2026-11-08-dependency-licenses.md)。代码许可不授予任何行情数据的使用权，数据来源条款见 [技术选型](docs/engineering/technology-selection.md)。
+项目自有源码和文档采用 [MIT](LICENSE)；第三方依赖保留各自的许可和通知（见 [第三方开源通知](THIRD-PARTY-NOTICES.txt) 与 [依赖许可证据](docs/evidence/2026-11-08-dependency-licenses.md)）。代码许可不授予任何行情数据的使用权，数据来源条款见 [技术选型](docs/engineering/technology-selection.md)。
