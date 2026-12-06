@@ -373,9 +373,33 @@ impl TransactionsTableDelegate {
             return String::new();
         };
         match col_ix {
-            0 => r.occurred_at.clone(),
+            0 => {
+                let s = r.occurred_at.as_str();
+                if s.len() >= 16 && s.is_char_boundary(16) {
+                    s[..16].replace('T', " ")
+                } else {
+                    s.replace('T', " ")
+                }
+            }
             1 => r.account_id.clone(),
-            2 => r.event_type.clone(),
+            2 => match r.event_type.trim().to_ascii_lowercase().as_str() {
+                "opening_balance" => "期初余额".to_string(),
+                "buy" => "买入".to_string(),
+                "sell" => "卖出".to_string(),
+                "cash_exchange" => "换汇".to_string(),
+                "deposit" => "入金".to_string(),
+                "withdrawal" | "withdraw" => "出金".to_string(),
+                "transfer_in" => "转入".to_string(),
+                "transfer_out" => "转出".to_string(),
+                "position_transfer_in" => "持仓转入".to_string(),
+                "position_transfer_out" => "持仓转出".to_string(),
+                "cash_dividend" | "dividend" => "分红".to_string(),
+                "interest" => "利息".to_string(),
+                "split" => "拆股".to_string(),
+                "fee_only" | "fee" => "费用".to_string(),
+                "reversal" => "冲正".to_string(),
+                _ => r.event_type.clone(),
+            },
             3 => r
                 .instrument_id
                 .clone()
@@ -1051,22 +1075,14 @@ pub struct CenterWorkspacePanel {
     /// Playback / data-preparation ticker (`S-54`); exits by itself when idle.
     pub(crate) training_ticker: Option<Task<()>>,
     pub(crate) training_play_last: Option<std::time::Instant>,
-    pub(crate) training_prepare_last: Option<std::time::Instant>,
     // Local progressive-disclosure UI toggles owned by the center workspace and page modules.
     pub(crate) scope_show_custom: bool,
-    #[allow(dead_code)]
     pub(crate) data_center_show_account_form: bool,
-    #[allow(dead_code)]
     pub(crate) data_center_show_advanced_id: bool,
-    #[allow(dead_code)]
     pub(crate) data_center_show_portfolios: bool,
-    #[allow(dead_code)]
     pub(crate) data_center_selected_platform: String,
-    #[allow(dead_code)]
     pub(crate) settings_show_ai_advanced: bool,
-    #[allow(dead_code)]
     pub(crate) journal_show_structured: bool,
-    #[allow(dead_code)]
     pub(crate) market_show_raw_indicators: bool,
 }
 
@@ -1184,7 +1200,6 @@ impl CenterWorkspacePanel {
             training_chart_drag: None,
             training_ticker: None,
             training_play_last: None,
-            training_prepare_last: None,
             scope_show_custom: false,
             data_center_show_account_form: false,
             data_center_show_advanced_id: false,
@@ -2760,6 +2775,10 @@ pub mod tests {
             );
         });
         assert_eq!(state.lock().unwrap().layout.report_currency, "USD");
+        click_control(cx, "settings-tab-ai_model");
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
         click_control(cx, "model-configure");
         controller
             .condition::<WorkbenchUpdated>(cx, |ctl, _| !ctl.busy)
@@ -3767,10 +3786,14 @@ pub mod tests {
         );
         assert!(!crate::tray::is_active());
 
-        // Navigate to Settings and switch close button to Quit.
+        // Navigate to Settings -> Window & Tray and switch close button to Quit.
         cx.update(|window, cx| {
             controller.update(cx, |ctl, cx| ctl.navigate("nav.settings", window, cx));
         });
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+        click_control(cx, "settings-tab-window_tray");
         controller
             .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
             .await;

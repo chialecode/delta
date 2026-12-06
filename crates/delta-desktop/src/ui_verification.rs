@@ -1418,43 +1418,55 @@ pub fn run_m4_k03_next_bar_bench(
     finish_verification(&owned, inner_res)
 }
 
-/// Explicit visual capture for design review: renders every workbench page in the same hidden,
+#[cfg(all(test, windows))]
+struct CaptureHostView {
+    active: Entity<DeltaWorkbench>,
+}
+
+#[cfg(all(test, windows))]
+impl Render for CaptureHostView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.active.clone())
+    }
+}
+
+/// Explicit visual capture for design review: renders Light, Empty-Onboarding, AI-Sidebar,
+/// Training (+ live preparing state), and Dark workbench pages in the same hidden,
 /// never-activated native window as `--ui-smoke` and writes PNG frames to `out_dir`. Test-only
 /// because `Window::render_to_image` exists only with `gpui-kit/test-support`.
 #[cfg(all(test, windows))]
 pub(crate) fn run_native_capture(
     host: AppHost,
     data_dir: PathBuf,
+    empty_host: AppHost,
+    empty_data_dir: PathBuf,
     out_dir: PathBuf,
 ) -> Result<Vec<PathBuf>, ErrorEnvelope> {
+    use delta_app::{JobId, JobProgressDto, JobSnapshot, JobStageProgressDto, JobState};
+
     run_in_hidden_window(
         move |window, cx| {
-            DeltaWorkbench::new(
-                host,
-                data_dir,
-                NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
-                window,
-                cx,
-            )
+            let empty_wb = cx.new(|cx| {
+                DeltaWorkbench::new(
+                    empty_host,
+                    empty_data_dir,
+                    NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
+                    window,
+                    cx,
+                )
+            });
+            CaptureHostView { active: empty_wb }
         },
-        async move |cx, handle, view, hwnd| {
-            const PAGES: [&str; 6] = [
-                "nav.overview",
-                "nav.market",
-                "nav.assets",
-                "nav.journal",
-                "nav.data_center",
-                "nav.settings",
-            ];
+        async move |cx, handle, root_view, hwnd| {
+            let as_of = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
             let mut written = Vec::new();
-            for page in PAGES {
-                cx.update_window(handle.into(), |_, window, cx| {
-                    view.update(cx, |view, cx| {
-                        view.controller
-                            .update(cx, |ctl, cx| ctl.navigate(page, window, cx))
-                    });
-                })
-                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+
+            let wait_settle_and_capture = async |cx: &mut gpui_kit::AsyncApp,
+                                                 wb: &Entity<DeltaWorkbench>,
+                                                 require_overview: bool,
+                                                 filename: &str,
+                                                 written: &mut Vec<PathBuf>|
+                   -> Result<(), ErrorEnvelope> {
                 let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
                     cx.background_executor()
@@ -1463,9 +1475,10 @@ pub(crate) fn run_native_capture(
                     let ready = cx
                         .update_window(handle.into(), |_, window, cx| {
                             window.refresh();
-                            view.update(cx, |view, cx| {
-                                !view.controller.read(cx).busy
-                                    && crate::lock_or_recover(&view.state).overview.is_some()
+                            wb.update(cx, |view, cx| {
+                                view.controller.read(cx).is_idle()
+                                    && (!require_overview
+                                        || crate::lock_or_recover(&view.state).overview.is_some())
                             })
                         })
                         .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
@@ -1488,12 +1501,212 @@ pub(crate) fn run_native_capture(
                     .update_window(handle.into(), |_, window, _| window.render_to_image())
                     .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?
                     .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
-                let path = out_dir.join(format!("{}.png", page.replace('.', "-")));
+                let path = out_dir.join(filename);
                 image
                     .save(&path)
                     .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
                 written.push(path);
+                Ok(())
+            };
+
+            // 1. Empty-library beginner onboarding hero (`nav-overview-empty.png`).
+            let empty_wb = cx
+                .update_window(handle.into(), |_, _, cx| root_view.read(cx).active.clone())
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            wait_settle_and_capture(cx, &empty_wb, false, "nav-overview-empty.png", &mut written)
+                .await?;
+
+            // 2. Swap to populated AC-02 library workbench in the same hidden window.
+            let wb = cx
+                .update_window(handle.into(), |_, window, cx| {
+                    let seeded =
+                        cx.new(|cx| DeltaWorkbench::new(host, data_dir, as_of, window, cx));
+                    root_view.update(cx, |root, cx| {
+                        root.active = seeded.clone();
+                        cx.notify();
+                    });
+                    seeded
+                })
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+
+            // 3. Standard 6 Light-mode pages.
+            const PAGES: [&str; 6] = [
+                "nav.overview",
+                "nav.market",
+                "nav.assets",
+                "nav.journal",
+                "nav.data_center",
+                "nav.settings",
+            ];
+            for page in PAGES {
+                cx.update_window(handle.into(), |_, window, cx| {
+                    wb.update(cx, |view, cx| {
+                        view.controller
+                            .update(cx, |ctl, cx| ctl.navigate(page, window, cx))
+                    });
+                })
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+                let filename = format!("{}.png", page.replace('.', "-"));
+                wait_settle_and_capture(cx, &wb, true, &filename, &mut written).await?;
             }
+
+            // 4. Overview with Right AI Assistant Sidebar toggled open (`nav-overview-ai-open.png`).
+            cx.update_window(handle.into(), |_, window, cx| {
+                wb.update(cx, |view, cx| {
+                    crate::lock_or_recover(&view.state).layout.right_ai_open = true;
+                    view.controller.update(cx, |ctl, cx| {
+                        ctl.navigate("nav.overview", window, cx);
+                    });
+                });
+            })
+            .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            wait_settle_and_capture(cx, &wb, true, "nav-overview-ai-open.png", &mut written)
+                .await?;
+            // Collapse AI sidebar back to default for subsequent captures.
+            cx.update_window(handle.into(), |_, window, cx| {
+                wb.update(cx, |view, cx| {
+                    crate::lock_or_recover(&view.state).layout.right_ai_open = false;
+                    view.controller
+                        .update(cx, |ctl, cx| ctl.dispatch(UiAction::SaveLayout, window, cx));
+                });
+            })
+            .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+
+            // 5. Training page — ready/idle view (`nav-training.png`).
+            cx.update_window(handle.into(), |_, window, cx| {
+                wb.update(cx, |view, cx| {
+                    view.controller
+                        .update(cx, |ctl, cx| ctl.navigate("nav.training", window, cx))
+                });
+            })
+            .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            wait_settle_and_capture(cx, &wb, true, "nav-training.png", &mut written).await?;
+
+            // 6. Training page — in-progress data preparation with `1d` early-ready callout
+            // (`nav-training-preparing.png`). Painted synchronously before any poll tick fires
+            // so the synthetic preview snapshot is never overwritten by the background poller.
+            let mock_snapshot = JobSnapshot {
+                id: JobId(99_999),
+                name: "prepare_default_training_data".to_string(),
+                state: JobState::Running,
+                elapsed_ms: 14_000,
+                worker_finished: false,
+                progress: JobProgressDto {
+                    phase: "正在拉取 4小时 (4h) 历史 K 线".to_string(),
+                    records_prepared: 18_420,
+                    records_published: 3_180,
+                    detail:
+                        "Binance 历史归档：2023-08 ~ 2024-06（3 并发拉取中 · 1d 已就绪可立即开局）"
+                            .to_string(),
+                    current_step: 2,
+                    total_steps: 3,
+                    percent: Some(58),
+                    stages: vec![
+                        JobStageProgressDto {
+                            key: "1d".to_string(),
+                            label: "日线 (1d)".to_string(),
+                            source_label: "Binance 历史归档 / OKX 核验".to_string(),
+                            active_source: "Binance 历史归档".to_string(),
+                            status: "done".to_string(),
+                            completed_units: 1,
+                            total_units: Some(1),
+                            bars_fetched: 3_180,
+                            ready_to_train: true,
+                        },
+                        JobStageProgressDto {
+                            key: "4h".to_string(),
+                            label: "4小时 (4h)".to_string(),
+                            source_label: "Binance 历史归档 / OKX 核验".to_string(),
+                            active_source: "Binance 历史归档".to_string(),
+                            status: "running".to_string(),
+                            completed_units: 5,
+                            total_units: Some(8),
+                            bars_fetched: 15_240,
+                            ready_to_train: false,
+                        },
+                        JobStageProgressDto {
+                            key: "1h".to_string(),
+                            label: "1小时 (1h)".to_string(),
+                            source_label: "Binance 历史归档 / OKX 核验".to_string(),
+                            active_source: String::new(),
+                            status: "pending".to_string(),
+                            completed_units: 0,
+                            total_units: Some(12),
+                            bars_fetched: 0,
+                            ready_to_train: false,
+                        },
+                    ],
+                },
+            };
+            cx.update_window(handle.into(), |_, window, cx| {
+                wb.update(cx, |view, cx| {
+                    {
+                        let mut g = crate::lock_or_recover(&view.state);
+                        g.training.prepare_job = Some(JobId(99_999));
+                        g.training.prepare_phase = mock_snapshot.progress.phase.clone();
+                        g.training.prepare_snapshot = Some(mock_snapshot);
+                        g.training.prepare_last_error = None;
+                    }
+                    view.center_panel.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
+                window.refresh();
+            })
+            .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            paint_native_window(hwnd)?;
+            cx.update_window(handle.into(), |_, window, _| window.refresh())
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            paint_native_window(hwnd)?;
+            quiet_window_check()?;
+            let prep_img = cx
+                .update_window(handle.into(), |_, window, _| window.render_to_image())
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            let prep_path = out_dir.join("nav-training-preparing.png");
+            prep_img
+                .save(&prep_path)
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            written.push(prep_path);
+            cx.update_window(handle.into(), |_, _, cx| {
+                wb.update(cx, |view, cx| {
+                    {
+                        let mut g = crate::lock_or_recover(&view.state);
+                        g.training.prepare_job = None;
+                        g.training.prepare_phase.clear();
+                        g.training.prepare_snapshot = None;
+                        g.training.prepare_last_error = None;
+                        g.ui_error = None;
+                    }
+                    view.center_panel.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
+            })
+            .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+
+            // 7. Dark Mode captures (`nav-overview-dark.png`, `nav-market-dark.png`, `nav-settings-dark.png`).
+            cx.update_window(handle.into(), |_, window, cx| {
+                wb.update(cx, |view, cx| {
+                    view.controller.update(cx, |ctl, cx| {
+                        ctl.set_theme_mode(crate::theme::ThemePreference::Dark, window, cx)
+                    });
+                });
+            })
+            .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+            for (page, filename) in [
+                ("nav.overview", "nav-overview-dark.png"),
+                ("nav.market", "nav-market-dark.png"),
+                ("nav.settings", "nav-settings-dark.png"),
+            ] {
+                cx.update_window(handle.into(), |_, window, cx| {
+                    wb.update(cx, |view, cx| {
+                        view.controller
+                            .update(cx, |ctl, cx| ctl.navigate(page, window, cx))
+                    });
+                })
+                .map_err(|e| ErrorEnvelope::new("CAPTURE_FAILED", e.to_string(), false))?;
+                wait_settle_and_capture(cx, &wb, true, filename, &mut written).await?;
+            }
+
             Ok(written)
         },
         || {
@@ -1517,23 +1730,38 @@ mod capture_tests {
             std::env::var_os("DELTA_UI_CAPTURE_DIR").expect("DELTA_UI_CAPTURE_DIR"),
         );
         std::fs::create_dir_all(&out).unwrap();
-        let root = out.join(format!("lib-{}", uuid::Uuid::new_v4()));
-        let documents_dir = root.join("documents");
-        let paths = delta_app::ResolvedAppPaths {
-            channel: delta_app::BuildChannel::Source,
-            data_dir: root.clone(),
-            documents_dir: documents_dir.clone(),
-            default_export_dir: documents_dir.join("exports"),
-            default_backup_dir: root.join("backups"),
-            credential_prefix: format!("delta-test-capture-{}", uuid::Uuid::new_v4()),
+        let make_paths = |root: &std::path::Path| {
+            let documents_dir = root.join("documents");
+            delta_app::ResolvedAppPaths {
+                channel: delta_app::BuildChannel::Source,
+                data_dir: root.to_path_buf(),
+                documents_dir: documents_dir.clone(),
+                default_export_dir: documents_dir.join("exports"),
+                default_backup_dir: root.join("backups"),
+                credential_prefix: format!("delta-test-capture-{}", uuid::Uuid::new_v4()),
+            }
         };
-        let mut svc = delta_app::AppService::open(paths, "USD", "USD", "UTC", true).unwrap();
+        let empty_root = out.join(format!("lib-empty-{}", uuid::Uuid::new_v4()));
+        let empty_svc =
+            delta_app::AppService::open(make_paths(&empty_root), "USD", "USD", "UTC", true)
+                .unwrap();
+        let empty_host = super::AppHost::from_service(empty_svc);
+        let empty_shutdown = empty_host.clone();
+
+        let root = out.join(format!("lib-{}", uuid::Uuid::new_v4()));
+        let mut svc =
+            delta_app::AppService::open(make_paths(&root), "USD", "USD", "UTC", true).unwrap();
         delta_app::seed_ac02_fixture_in_service(&mut svc).unwrap();
         let host = super::AppHost::from_service(svc);
         let host_shutdown = host.clone();
-        let written = super::run_native_capture(host, root.clone(), out).unwrap();
+
+        let written =
+            super::run_native_capture(host, root.clone(), empty_host, empty_root.clone(), out)
+                .unwrap();
         let _ = host_shutdown.shutdown();
-        assert_eq!(written.len(), 6);
+        let _ = empty_shutdown.shutdown();
+        assert_eq!(written.len(), 13);
         std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(empty_root).unwrap();
     }
 }

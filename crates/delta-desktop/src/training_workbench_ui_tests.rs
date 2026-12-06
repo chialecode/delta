@@ -563,3 +563,282 @@ fn prepared_timeframes_start_before_the_whole_job_finishes() {
     assert!(!state.default_timeframe_ready(Timeframe::H4));
     assert!(!state.default_timeframe_ready(Timeframe::H1));
 }
+
+fn rendered_label(cx: &mut gpui_kit::VisualTestContext, id: &str) -> String {
+    let id_str = gpui_kit::SharedString::from(id.to_string());
+    cx.update(move |window, cx| {
+        window.render_frame(cx);
+        window.find(id_str).label().unwrap_or_default().to_string()
+    })
+}
+
+/// Pain Point #2 headless verification:
+/// - Proactive `data_status` initialization on opening Training.
+/// - Always-visible Binance/OKX data source provenance BEFORE, DURING, AFTER, and on ERROR of data prep.
+/// - Live visual progress card (`#trn-prepare-progress`), cancel button (`#trn-cancel-prepare`),
+///   3-stage readiness row (`#trn-data-status`), and early `1d` start callout (`#trn-1d-early-ready`).
+/// - List-view banner keeps `#training-simulated-badge` without workspace shortcut clutter.
+/// - Collapsible `#training-new-advanced-toggle` defaults collapsed and reveals `#training-save-fee-btn` on click.
+#[gpui_kit::test]
+async fn test_training_beginner_prep_progress_sources_and_collapsible_advanced_dialog(
+    cx: &mut TestAppContext,
+) {
+    use delta_app::{
+        ErrorEnvelope, JobId, JobProgressDto, JobSnapshot, JobStageProgressDto, JobState,
+        TrainingDataStatusDto, TrainingDataTimeframeStatusDto,
+    };
+
+    apply_process_quiet_guards();
+    let tmp = temp_dir("prep_ux");
+    let paths = resolve_app_paths(Some(BuildChannel::Source), Some(&tmp)).unwrap();
+    let svc = AppService::open(paths, "USD", "USD", "UTC", true).unwrap();
+    let host = AppHost::from_service(svc);
+
+    cx.update(gpui_kit::init);
+    let (workbench, cx) = cx.add_window_view(|window, cx| {
+        DeltaWorkbench::new(
+            host.clone(),
+            tmp.clone(),
+            NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            window,
+            cx,
+        )
+    });
+    cx.simulate_resize(gpui_kit::size(px(1600.), px(3400.)));
+    let (controller, center, state) = cx.update(|_, cx| {
+        let view = workbench.read(cx);
+        (
+            view.controller.clone(),
+            view.center_panel().clone(),
+            Arc::clone(view.shared_state()),
+        )
+    });
+    controller
+        .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+        .await;
+
+    // 1. Open Training tab on a fresh empty library: data_status is already initialized proactively.
+    click_id(cx, "nav-btn-nav-training");
+    controller
+        .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+        .await;
+    assert!(state.lock().unwrap().training.data_status.is_some());
+    assert!(has_rendered_id(cx, "training-simulated-banner"));
+    assert!(has_rendered_id(cx, "training-simulated-badge"));
+    assert!(
+        !has_rendered_id(cx, "training-workspace-shortcuts"),
+        "dense workspace shortcut bar must not clutter the training list page"
+    );
+    assert!(has_rendered_id(cx, "trn-default-btc-card"));
+    assert!(has_rendered_id(cx, "trn-data-status"));
+    assert!(has_rendered_id(cx, "trn-prepare-data"));
+    assert!(!has_rendered_id(cx, "trn-prepare-progress"));
+
+    // BEFORE prep: Binance + OKX provenance is visible.
+    let sources_before = rendered_label(cx, "trn-data-sources");
+    assert!(
+        sources_before.contains("Binance") && sources_before.contains("OKX"),
+        "missing data source attribution before prep: {sources_before}"
+    );
+
+    // 2. DURING prep: inject a live `prepare_snapshot` with `1d` ready_to_train and `4h` running.
+    {
+        let mut g = state.lock().unwrap();
+        g.training.prepare_job = Some(JobId(99));
+        g.training.prepare_phase = "正在下载 4小时 (4h) 历史 K 线".into();
+        g.training.prepare_last_error = None;
+        g.training.prepare_snapshot = Some(JobSnapshot {
+            id: JobId(99),
+            name: "prepare_training_data".into(),
+            state: JobState::Running,
+            elapsed_ms: 47_000,
+            worker_finished: false,
+            progress: JobProgressDto {
+                phase: "正在下载 4小时 (4h) 历史 K 线".into(),
+                records_prepared: 12_480,
+                records_published: 3_412,
+                detail: "Binance 4小时归档 2023-06（56/112 月）".into(),
+                current_step: 3,
+                total_steps: 6,
+                percent: Some(38),
+                stages: vec![
+                    JobStageProgressDto {
+                        key: "1d".into(),
+                        label: "日线 (1d)".into(),
+                        source_label: "Binance 公开历史行情 + OKX 交叉核验".into(),
+                        active_source: String::new(),
+                        status: "done".into(),
+                        completed_units: 112,
+                        total_units: Some(112),
+                        bars_fetched: 3_412,
+                        ready_to_train: true,
+                    },
+                    JobStageProgressDto {
+                        key: "4h".into(),
+                        label: "4小时 (4h)".into(),
+                        source_label: "Binance 公开历史行情 + OKX 交叉核验".into(),
+                        active_source: "Binance".into(),
+                        status: "running".into(),
+                        completed_units: 56,
+                        total_units: Some(112),
+                        bars_fetched: 9_068,
+                        ready_to_train: false,
+                    },
+                    JobStageProgressDto {
+                        key: "1h".into(),
+                        label: "1小时 (1h)".into(),
+                        source_label: "Binance 公开历史行情 + OKX 交叉核验".into(),
+                        active_source: String::new(),
+                        status: "pending".into(),
+                        completed_units: 0,
+                        total_units: None,
+                        bars_fetched: 0,
+                        ready_to_train: false,
+                    },
+                ],
+            },
+        });
+    }
+    cx.update(|_, cx| center.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+
+    assert!(has_rendered_id(cx, "trn-prepare-progress"));
+    assert!(has_rendered_id(cx, "trn-cancel-prepare"));
+    assert!(has_rendered_id(cx, "trn-1d-early-ready"));
+
+    let sources_during = rendered_label(cx, "trn-data-sources");
+    assert!(
+        sources_during.contains("Binance") && sources_during.contains("OKX"),
+        "missing data source attribution during prep: {sources_during}"
+    );
+    let progress_text = rendered_label(cx, "trn-prepare-progress");
+    assert!(
+        progress_text.contains("38%")
+            && progress_text.contains("00:47")
+            && progress_text.contains("Binance 4小时归档 2023-06")
+            && progress_text.contains("12,480")
+            && progress_text.contains("3,412"),
+        "unexpected progress panel text: {progress_text}"
+    );
+    let early_text = rendered_label(cx, "trn-1d-early-ready");
+    assert!(
+        early_text.contains("日线 (1d) 已准备就绪"),
+        "unexpected early-1d callout: {early_text}"
+    );
+    let status_during = rendered_label(cx, "trn-data-status");
+    assert!(
+        status_during.contains("日线 1d")
+            && status_during.contains("已就绪")
+            && status_during.contains("下载中 · Binance")
+            && status_during.contains("排队中"),
+        "unexpected 3-stage status during prep: {status_during}"
+    );
+
+    // 3. FAILED state: error & retry button render cleanly while Binance + OKX provenance persists.
+    {
+        let mut g = state.lock().unwrap();
+        g.training.prepare_job = None;
+        g.training.prepare_last_error = Some(ErrorEnvelope::new(
+            "network_unavailable",
+            "无法连接公开行情源（模拟断网）",
+            true,
+        ));
+    }
+    cx.update(|_, cx| center.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+
+    assert!(has_rendered_id(cx, "trn-prepare-progress"));
+    assert!(has_rendered_id(cx, "trn-prepare-error"));
+    assert!(has_rendered_id(cx, "trn-retry-prepare"));
+    assert!(!has_rendered_id(cx, "trn-1d-early-ready"));
+    let sources_failed = rendered_label(cx, "trn-data-sources");
+    assert!(
+        sources_failed.contains("Binance") && sources_failed.contains("OKX"),
+        "missing data source attribution on failure: {sources_failed}"
+    );
+
+    // 4. AFTER prep succeeds: ready bar counts show cleanly and Binance + OKX provenance STILL persists.
+    {
+        let mut g = state.lock().unwrap();
+        g.training.prepare_job = None;
+        g.training.prepare_last_error = None;
+        g.training.prepare_snapshot = None;
+        g.training.data_status = Some(TrainingDataStatusDto {
+            instrument_id: "BINANCE:BTC/USDT".into(),
+            dataset_version: Some(3),
+            timeframes: vec![
+                TrainingDataTimeframeStatusDto {
+                    timeframe: Timeframe::D1,
+                    bar_count: 3_412,
+                    first_open_at: None,
+                    last_close_at: None,
+                    stale: false,
+                    candidate_ready: Some(true),
+                },
+                TrainingDataTimeframeStatusDto {
+                    timeframe: Timeframe::H4,
+                    bar_count: 20_410,
+                    first_open_at: None,
+                    last_close_at: None,
+                    stale: false,
+                    candidate_ready: Some(true),
+                },
+                TrainingDataTimeframeStatusDto {
+                    timeframe: Timeframe::H1,
+                    bar_count: 81_600,
+                    first_open_at: None,
+                    last_close_at: None,
+                    stale: false,
+                    candidate_ready: Some(true),
+                },
+            ],
+            needs_preparation: false,
+            needs_update: false,
+        });
+    }
+    cx.update(|_, cx| center.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+
+    assert!(!has_rendered_id(cx, "trn-prepare-progress"));
+    assert!(has_rendered_id(cx, "trn-prepare-data"));
+    let sources_after = rendered_label(cx, "trn-data-sources");
+    assert!(
+        sources_after.contains("Binance") && sources_after.contains("OKX"),
+        "missing data source attribution after prep: {sources_after}"
+    );
+    let status_after = rendered_label(cx, "trn-data-status");
+    assert!(
+        status_after.contains("3,412")
+            && status_after.contains("20,410")
+            && status_after.contains("81,600"),
+        "missing ready bar counts after prep: {status_after}"
+    );
+
+    // 5. Collapsible advanced new-run dialog defaults to collapsed and reveals custom fee on click.
+    click_id(cx, "training-open-new-btn");
+    controller
+        .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+        .await;
+    assert_eq!(
+        state.lock().unwrap().training.mode,
+        TrainingViewMode::NewDialog
+    );
+    assert!(!state.lock().unwrap().training.show_advanced_new_run);
+    assert!(has_rendered_id(cx, "training-new-advanced-toggle"));
+    assert!(!has_rendered_id(cx, "training-new-advanced-section"));
+    assert!(!has_rendered_id(cx, "training-save-fee-btn"));
+
+    click_id(cx, "training-new-advanced-toggle");
+    assert!(state.lock().unwrap().training.show_advanced_new_run);
+    assert!(has_rendered_id(cx, "training-new-advanced-section"));
+    assert!(has_rendered_id(cx, "training-save-fee-btn"));
+
+    // Clicking again cleanly collapses back.
+    click_id(cx, "training-new-advanced-toggle");
+    assert!(!state.lock().unwrap().training.show_advanced_new_run);
+    assert!(!has_rendered_id(cx, "training-save-fee-btn"));
+
+    cx.update(|window, _| window.remove_window());
+    host.shutdown().unwrap();
+    let _ = fs::remove_dir_all(&tmp);
+}

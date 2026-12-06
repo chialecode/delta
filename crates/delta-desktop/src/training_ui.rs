@@ -45,7 +45,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 
 use crate::{
-    components::{KlineChartView, MetricCard},
+    components::{filter_pill, section_card, status_pill, KlineChartView, MetricCard},
     controller::{AiRunTarget, UiAction},
     i18n::I18nCatalog,
     theme::Chrome,
@@ -420,6 +420,10 @@ pub(crate) fn refresh_training_lists(
 ) -> Result<(), ErrorEnvelope> {
     state.training.runs = state.host.list_training_runs()?;
     state.training.fee_profiles = state.host.list_fee_profile_versions()?;
+    state.training.data_status = state
+        .host
+        .training_data_status(delta_app::DEFAULT_TRAINING_INSTRUMENT, true)
+        .ok();
     if !state
         .training
         .fee_profiles
@@ -639,13 +643,14 @@ fn apply_m5_training_action(
         }
         TrainingUiAction::PrepareDefaultData => {
             if state.training.prepare_job.is_none() {
+                state.training.prepare_phase.clear();
+                state.training.prepare_snapshot = None;
+                state.training.prepare_last_error = None;
                 let job = state.host.start_prepare_training_data(
                     delta_app::PrepareTrainingDataRequest::default(),
                     std::time::Duration::from_secs(30 * 60),
                 )?;
                 state.training.prepare_job = Some(job);
-                state.training.prepare_last_error = None;
-                state.training.prepare_phase.clear();
                 state.training.prepare_snapshot = state.host.poll_job_throttled(job).ok();
             }
             state.ui_notice = "正在准备比特币训练数据（Binance 公开行情 + OKX 交叉核验）".into();
@@ -1689,11 +1694,13 @@ impl CenterWorkspacePanel {
         }
     }
 
-    fn render_simulated_training_banner(&self, cx: &App) -> AnyElement {
+    fn render_simulated_training_banner(&self, show_shortcuts: bool, cx: &App) -> AnyElement {
         let badge_text = SharedString::from(SIMULATED_TRAINING_BADGE);
         let subtitle = SharedString::from(
             "独立模拟账户 · 所有模拟订单、费用与盈亏均与真实资产账本严格隔离，永不混入净值报表",
         );
+        let sim_fg = Chrome::sim_accent(cx);
+        let sim_bg = Chrome::sim_accent_soft(cx);
         h_flex()
             .id("training-simulated-banner")
             .test_support()
@@ -1703,10 +1710,11 @@ impl CenterWorkspacePanel {
             .gap_2()
             .items_center()
             .justify_between()
+            .flex_wrap()
             .border_1()
-            .border_color(cx.theme().warning)
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().secondary)
+            .border_color(sim_fg.opacity(0.45))
+            .rounded(cx.theme().radius_lg)
+            .bg(sim_bg)
             .child(
                 h_flex()
                     .gap_2()
@@ -1717,7 +1725,7 @@ impl CenterWorkspacePanel {
                             .id("training-simulated-badge")
                             .test_support()
                             .aria_label(badge_text.clone())
-                            .child(Tag::warning().child(badge_text.clone()))
+                            .child(status_pill(badge_text.clone(), sim_fg, cx.theme().background))
                             .test_text(badge_text),
                     )
                     .child(
@@ -1729,12 +1737,16 @@ impl CenterWorkspacePanel {
                             .test_text(subtitle),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(Chrome::caption(cx))
-                    .child("快捷键：下一根 N / → ｜ 播放/暂停 空格 ｜ 射线 Q ｜ 水平线 W ｜ 线段 E ｜ 删除画线 Delete ｜ 撤销 Ctrl+Z ｜ 保存暂停 P ｜ 委托数量 O ｜ 记录想法 J ｜ 取消/清光标 Esc ｜ 提交委托 Ctrl+Enter（快捷买卖只响应鼠标点击）"),
-            )
+            .when(show_shortcuts, |banner| {
+                banner.child(
+                    div()
+                        .id("training-workspace-shortcuts")
+                        .test_support()
+                        .text_xs()
+                        .text_color(Chrome::caption(cx))
+                        .child("快捷键：下一根 N / → ｜ 播放/暂停 空格 ｜ 射线 Q ｜ 水平线 W ｜ 线段 E ｜ 删除画线 Delete ｜ 撤销 Ctrl+Z ｜ 保存暂停 P ｜ 委托数量 O ｜ 记录想法 J ｜ 取消/清光标 Esc ｜ 提交委托 Ctrl+Enter（快捷买卖只响应鼠标点击）"),
+                )
+            })
             .into_any_element()
     }
 
@@ -1743,6 +1755,7 @@ impl CenterWorkspacePanel {
         state: &WorkbenchSharedState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let show_shortcuts = matches!(state.training.mode, TrainingViewMode::Workspace);
         let content = match state.training.mode {
             TrainingViewMode::List => self.render_training_list_view(state, cx),
             TrainingViewMode::NewDialog => self.render_training_new_dialog(state, cx),
@@ -1754,7 +1767,7 @@ impl CenterWorkspacePanel {
             .test_support()
             .w_full()
             .gap_3()
-            .child(self.render_simulated_training_banner(cx))
+            .child(self.render_simulated_training_banner(show_shortcuts, cx))
             .child(content)
             .into_any_element()
     }
@@ -1804,9 +1817,9 @@ impl CenterWorkspacePanel {
                             .child(
                                 Button::new("training-open-new-btn")
                                     .small()
-                                    .primary()
+                                    .outline()
                                     .icon(IconName::Plus)
-                                    .label("新建模拟训练")
+                                    .label("新建自定义训练")
                                     .on_click(cx.listener(|panel, _, window, cx| {
                                         panel.dispatch_training(
                                             Ok(TrainingUiAction::OpenNewDialog),
@@ -1885,24 +1898,19 @@ impl CenterWorkspacePanel {
                 )
             })
             .child(if runs.is_empty() {
-                v_flex()
-                    .w_full()
-                    .p_4()
-                    .gap_2()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(cx.theme().radius)
+                section_card(cx)
                     .child(
                         div()
                             .text_sm()
-                            .font_medium()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
                             .child("暂无模拟训练会话"),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(Chrome::caption(cx))
-                            .child("请先在「数据中心」同步美股/ETF 或加密现货日线行情，再点击右上角「新建模拟训练」开始逐根回放练习。"),
+                            .text_color(Chrome::text_secondary(cx))
+                            .child("点击上方「新一局 · 比特币 日线 (1d)」即可立即开始零风险 K 线练习；若想练习美股/ETF 或自定义训练参数，可点击右上角「新建自定义训练」。"),
                     )
                     .into_any_element()
             } else {
@@ -1937,14 +1945,15 @@ impl CenterWorkspacePanel {
                             .id(SharedString::from(format!("training-row-{}", run.run_id)))
                             .test_support()
                             .w_full()
-                            .p_2p5()
+                            .p_3()
                             .gap_3()
                             .items_center()
                             .justify_between()
                             .flex_wrap()
+                            .bg(cx.theme().background)
                             .border_1()
                             .border_color(cx.theme().border)
-                            .rounded(cx.theme().radius)
+                            .rounded(cx.theme().radius_lg)
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -2070,6 +2079,12 @@ impl CenterWorkspacePanel {
         let draft = state.training.new_run_draft.clone();
         let fee_profiles = state.training.fee_profiles.clone();
         let pending = state.training.pending_prestart_run.clone();
+        let show_advanced = state.training.show_advanced_new_run;
+        let adv_label = SharedString::from(if show_advanced {
+            "高级训练参数与自定义费率 ▾"
+        } else {
+            "高级训练参数与自定义费率 ▸"
+        });
 
         v_flex()
             .id("training-new-dialog")
@@ -2081,11 +2096,23 @@ impl CenterWorkspacePanel {
                     .w_full()
                     .justify_between()
                     .items_center()
+                    .gap_2()
                     .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child("新建模拟训练配置"),
+                        v_flex()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("新建自定义模拟训练"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(Chrome::caption(cx))
+                                    .child("按市场类别与默认参数快速开局；指定标的、日期区间与自定义费率已收起在下方高级设置中。"),
+                            ),
                     )
                     .child(
                         Button::new("training-new-back-btn")
@@ -2102,86 +2129,89 @@ impl CenterWorkspacePanel {
                     ),
             )
             .child(
-                v_flex()
-                    .w_full()
-                    .p_3()
-                    .gap_3()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(cx.theme().radius)
+                section_card(cx)
                     .child(
-                        h_flex()
+                        v_flex()
+                            .w_full()
                             .gap_2()
-                            .items_center()
-                            .flex_wrap()
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(Chrome::caption(cx))
-                                    .child("市场类别："),
-                            )
-                            .children(
-                                [
-                                    (TrainingMarketCategory::Any, "cat-any", "不限类别"),
-                                    (
-                                        TrainingMarketCategory::UsEquityEtf,
-                                        "cat-eq",
-                                        "美股 / ETF",
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(Chrome::text_secondary(cx))
+                                            .child("市场类别："),
+                                    )
+                                    .children(
+                                        [
+                                            (TrainingMarketCategory::Any, "cat-any", "不限类别"),
+                                            (
+                                                TrainingMarketCategory::UsEquityEtf,
+                                                "cat-eq",
+                                                "美股 / ETF",
+                                            ),
+                                            (
+                                                TrainingMarketCategory::CryptoSpot,
+                                                "cat-crypto",
+                                                "加密现货",
+                                            ),
+                                        ]
+                                        .into_iter()
+                                        .map(|(cat, id, label)| {
+                                            filter_pill(id, label, draft.market_category == cat, cx)
+                                                .on_click(cx.listener(move |panel, _, _, cx| {
+                                                    panel
+                                                        .state
+                                                        .lock()
+                                                        .unwrap()
+                                                        .training
+                                                        .new_run_draft
+                                                        .market_category = cat;
+                                                    cx.notify();
+                                                }))
+                                        }),
                                     ),
-                                    (TrainingMarketCategory::CryptoSpot, "cat-crypto", "加密现货"),
-                                ]
-                                .into_iter()
-                                .map(|(cat, id, label)| {
-                                    Button::new(id)
-                                        .small()
-                                        .outline()
-                                        .selected(draft.market_category == cat)
-                                        .label(label)
-                                        .on_click(cx.listener(move |panel, _, _, cx| {
-                                            panel
-                                                .state
-                                                .lock()
-                                                .unwrap()
-                                                .training
-                                                .new_run_draft
-                                                .market_category = cat;
-                                            cx.notify();
-                                        }))
-                                }),
                             )
                             .child(
-                                Button::new("training-hidden-toggle")
-                                    .small()
-                                    .outline()
-                                    .selected(draft.hidden_mode)
-                                    .label(if draft.hidden_mode {
-                                        "隐藏模式：已开启（隐藏真实代码与日期）"
-                                    } else {
-                                        "隐藏模式：已关闭（显示真实代码与日期）"
-                                    })
-                                    .on_click(cx.listener(|panel, _, _, cx| {
-                                        let mut g = panel.state.lock().unwrap();
-                                        g.training.new_run_draft.hidden_mode =
-                                            !g.training.new_run_draft.hidden_mode;
-                                        cx.notify();
-                                    })),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        filter_pill(
+                                            "training-hidden-toggle",
+                                            if draft.hidden_mode {
+                                                "盲测隐藏模式：已开启（推荐）"
+                                            } else {
+                                                "盲测隐藏模式：已关闭"
+                                            },
+                                            draft.hidden_mode,
+                                            cx,
+                                        )
+                                        .on_click(cx.listener(|panel, _, _, cx| {
+                                            let mut g = panel.state.lock().unwrap();
+                                            g.training.new_run_draft.hidden_mode =
+                                                !g.training.new_run_draft.hidden_mode;
+                                            cx.notify();
+                                        })),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(Chrome::caption(cx))
+                                            .child(if draft.hidden_mode {
+                                                "训练过程中隐藏真实标的与日历日期，结束后再揭示，避免「事后诸葛亮」。"
+                                            } else {
+                                                "训练过程中直接显示真实标的与日历日期，适合复盘特定历史行情。"
+                                            }),
+                                    ),
                             ),
                     )
-                    .child(self.fields.row(&[
-                        "form.trn_instrument",
-                        "form.trn_start_date",
-                        "form.trn_end_date",
-                    ]))
-                    .child(self.fields.row(&[
-                        "form.trn_history_bars",
-                        "form.trn_training_bars",
-                        "form.trn_reveal_bars",
-                        "form.trn_warmup_bars",
-                    ]))
-                    .child(
-                        self.fields
-                            .row(&["form.trn_initial_cash", "form.trn_seed"]),
-                    )
+                    .child(self.fields.row(&["form.trn_initial_cash"]))
                     .child(Separator::horizontal())
                     .child(
                         v_flex()
@@ -2191,7 +2221,8 @@ impl CenterWorkspacePanel {
                                 div()
                                     .text_xs()
                                     .font_semibold()
-                                    .child("模拟费用与滑点模板（场景假设版本，按版本冻结）"),
+                                    .text_color(cx.theme().foreground)
+                                    .child("模拟费用与滑点预设（场景假设版本，按版本冻结）"),
                             )
                             .child(
                                 h_flex()
@@ -2255,30 +2286,112 @@ impl CenterWorkspacePanel {
                                                 )
                                             })
                                     })),
-                            )
-                            .child(self.fields.row(&[
-                                "form.trn_fee_key",
-                                "form.trn_fee_name",
-                                "form.trn_fee_rate",
-                                "form.trn_fee_min",
-                                "form.trn_fee_slippage_bps",
-                            ]))
-                            .child(
-                                h_flex().child(
-                                    Button::new("training-save-fee-btn")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("保存为新费用配置版本")
-                                        .on_click(cx.listener(|panel, _, window, cx| {
-                                            let parsed = panel.parse_custom_fee_profile_draft(cx);
-                                            panel.dispatch_training(
-                                                parsed.map(TrainingUiAction::SaveCustomFeeProfile),
-                                                window,
-                                                cx,
-                                            );
-                                        })),
-                                ),
                             ),
+                    )
+                    .child(Separator::horizontal())
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .id("training-new-advanced-toggle")
+                                    .test_support()
+                                    .aria_label(adv_label.clone())
+                                    .w_full()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .items_center()
+                                    .justify_between()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .rounded(cx.theme().radius)
+                                    .bg(Chrome::canvas(cx))
+                                    .border_1()
+                                    .border_color(Chrome::border_subtle(cx))
+                                    .cursor_pointer()
+                                    .hover(|el| el.bg(Chrome::hover(cx)))
+                                    .on_click(cx.listener(|panel, _, _, cx| {
+                                        let mut g = panel.state.lock().unwrap();
+                                        g.training.show_advanced_new_run =
+                                            !g.training.show_advanced_new_run;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(adv_label.clone())
+                                            .test_text(adv_label),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(Chrome::caption(cx))
+                                            .child("指定标的 / 日期区间 / K 线根数 / 随机种子 / 自定义费率模板"),
+                                    ),
+                            )
+                            .when(show_advanced, |adv| {
+                                adv.child(
+                                    v_flex()
+                                        .id("training-new-advanced-section")
+                                        .test_support()
+                                        .w_full()
+                                        .p_3()
+                                        .gap_3()
+                                        .rounded(cx.theme().radius)
+                                        .bg(Chrome::canvas(cx))
+                                        .border_1()
+                                        .border_color(Chrome::border_subtle(cx))
+                                        .child(self.fields.row(&[
+                                            "form.trn_instrument",
+                                            "form.trn_start_date",
+                                            "form.trn_end_date",
+                                        ]))
+                                        .child(self.fields.row(&[
+                                            "form.trn_history_bars",
+                                            "form.trn_training_bars",
+                                            "form.trn_reveal_bars",
+                                            "form.trn_warmup_bars",
+                                        ]))
+                                        .child(self.fields.row(&["form.trn_seed"]))
+                                        .child(Separator::horizontal())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(Chrome::text_secondary(cx))
+                                                .child("新增自定义模拟费用与滑点模板"),
+                                        )
+                                        .child(self.fields.row(&[
+                                            "form.trn_fee_key",
+                                            "form.trn_fee_name",
+                                            "form.trn_fee_rate",
+                                            "form.trn_fee_min",
+                                            "form.trn_fee_slippage_bps",
+                                        ]))
+                                        .child(
+                                            h_flex().child(
+                                                Button::new("training-save-fee-btn")
+                                                    .xsmall()
+                                                    .outline()
+                                                    .label("保存为新费用配置版本")
+                                                    .on_click(cx.listener(|panel, _, window, cx| {
+                                                        let parsed = panel
+                                                            .parse_custom_fee_profile_draft(cx);
+                                                        panel.dispatch_training(
+                                                            parsed.map(
+                                                                TrainingUiAction::SaveCustomFeeProfile,
+                                                            ),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })),
+                                            ),
+                                        ),
+                                )
+                            }),
                     )
                     .child(Separator::horizontal())
                     .child(
@@ -2329,12 +2442,12 @@ impl CenterWorkspacePanel {
                                 .id("training-prestart-card")
                                 .test_support()
                                 .w_full()
-                                .p_2p5()
+                                .p_3()
                                 .gap_2()
                                 .border_1()
-                                .border_color(cx.theme().warning)
+                                .border_color(Chrome::sim_accent(cx).opacity(0.45))
                                 .rounded(cx.theme().radius)
-                                .bg(cx.theme().secondary)
+                                .bg(Chrome::sim_accent_soft(cx))
                                 .child(
                                     div()
                                         .text_xs()
@@ -4565,6 +4678,11 @@ mod tests {
             state.lock().unwrap().training.mode,
             TrainingViewMode::NewDialog
         );
+
+        // Advanced parameters & custom fee fields start collapsed for beginners; expand to save custom fee
+        assert!(!has_rendered_id(cx, "training-save-fee-btn"));
+        click_id(cx, "training-new-advanced-toggle");
+        assert!(has_rendered_id(cx, "training-save-fee-btn"));
 
         // Save a custom fee profile version and verify 3 built-in + 1 custom exist
         cx.update(|window, cx| {

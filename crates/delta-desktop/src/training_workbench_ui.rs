@@ -12,8 +12,8 @@ use std::time::Duration;
 mod tests;
 
 use delta_app::{
-    to_canonical_text, ModifyTrainingOrderRequest, OrderSide, PracticeTransferKind, SimOrderType,
-    SimRunStatus, Timeframe, TrainingWorkspaceSnapshotDto,
+    to_canonical_text, JobStageProgressDto, ModifyTrainingOrderRequest, OrderSide,
+    PracticeTransferKind, SimOrderType, SimRunStatus, Timeframe, TrainingWorkspaceSnapshotDto,
 };
 use gpui_kit::{
     base::TestTextExt as _,
@@ -25,13 +25,15 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, TestSupportExt as _, Window,
+    px, relative, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use rust_decimal::prelude::*;
 
 use crate::{
     chart_canvas::{parse_hex_color, ChartOverlay, OverlayHLine, OverlayLineStyle, OverlaySegment},
+    components::{filter_pill, section_card, status_pill},
+    theme::Chrome,
     training_ui::{TrainingSidePanel, TrainingUiAction, TrainingViewMode},
     training_workbench::{
         buy_quantity, command_for_key, floor_to_lot, sell_quantity, ChartClickOutcome, ConfirmKind,
@@ -509,8 +511,8 @@ impl CenterWorkspacePanel {
         cx.notify();
     }
 
-    /// Starts the playback / data-preparation ticker if it is not already running. The loop exits
-    /// by itself once nothing is playing, no preparation job runs and the controller is idle.
+    /// Starts the continuous-playback ticker if it is not already running. The loop exits by
+    /// itself once playback stops (`DeltaWorkbench::_poll_task` owns lock-free data-prep polling).
     pub(crate) fn ensure_training_ticker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.training_ticker.is_some() {
             return;
@@ -528,12 +530,12 @@ impl CenterWorkspacePanel {
         }));
     }
 
-    /// One ticker pass; returns whether the ticker should keep running.
+    /// One playback ticker pass; returns whether the ticker should keep running.
     pub(crate) fn training_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let idle = self.controller.read(cx).is_idle();
         // Executor clock: real time in the app, the controllable test clock in tests.
         let now = cx.background_executor().now();
-        let (playing, interval, run_id, prepare) = {
+        let (playing, interval, run_id) = {
             let g = crate::lock_or_recover(&self.state);
             // Playback may only advance bars while the user is actually viewing the training
             // workspace; navigating away or switching mode pauses playback cleanly (`UI-B02`).
@@ -552,7 +554,6 @@ impl CenterWorkspacePanel {
                 g.training.wb.playback.playing,
                 g.training.wb.playback.interval_ms(),
                 run_id,
-                g.training.prepare_job.is_some(),
             )
         };
         if playing {
@@ -583,17 +584,8 @@ impl CenterWorkspacePanel {
                 _ => {}
             }
         }
-        if prepare
-            && idle
-            && self
-                .training_prepare_last
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(500))
-        {
-            self.training_prepare_last = Some(now);
-            self.dispatch_training(Ok(TrainingUiAction::PollPrepareJob), window, cx);
-        }
         let g = crate::lock_or_recover(&self.state);
-        g.training.wb.playback.playing || g.training.prepare_job.is_some() || !idle
+        g.training.wb.playback.playing || (!idle && g.training.wb.playback.in_flight)
     }
 
     pub(crate) fn render_workbench_toolbar(
@@ -1750,8 +1742,38 @@ pub(crate) fn render_info_row(
         .into_any_element()
 }
 
+fn format_elapsed_mm_ss(elapsed_ms: u64) -> String {
+    let total_secs = elapsed_ms / 1000;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{mins:02}:{secs:02}")
+}
+
+fn format_thousands(value: usize) -> String {
+    let s = value.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (idx, ch) in s.chars().enumerate() {
+        let remaining = s.len() - idx;
+        if idx > 0 && remaining.is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn btc_timeframe_meta(tf: Timeframe) -> (&'static str, &'static str, &'static str) {
+    match tf {
+        Timeframe::D1 => ("日线 1d · 新手推荐", "新一局 · 比特币 日线 (1d)", "1d"),
+        Timeframe::H4 => ("4小时 4h · 中短线", "4小时 (4h)", "4h"),
+        Timeframe::H1 => ("1小时 1h · 短线", "1小时 (1h)", "1h"),
+    }
+}
+
 impl CenterWorkspacePanel {
-    /// List-view card: start a default BTC/USDT practice run or prepare the data first (`S-48`).
+    /// List-view card: beginner-friendly BTC/USDT practice entry with always-visible data source
+    /// provenance, live visual preparation progress, 3-stage timeframe readiness, and early `1d`
+    /// start callout (`S-48`).
     pub(crate) fn render_default_btc_start(
         &self,
         state: &WorkbenchSharedState,
@@ -1759,57 +1781,433 @@ impl CenterWorkspacePanel {
     ) -> AnyElement {
         let hidden = state.training.new_run_draft.hidden_mode;
         let preparing = state.training.prepare_job.is_some();
-        let status = SharedString::from(match &state.training.data_status {
-            Some(s) if preparing => {
-                let ready: Vec<&str> = s
-                    .timeframes
-                    .iter()
-                    .filter(|t| t.candidate_ready == Some(true))
-                    .map(|t| t.timeframe.as_str())
-                    .collect();
-                if ready.is_empty() {
-                    "正在准备比特币训练数据…（可离开本页，完成后自动可用）".to_string()
+        let snap = state.training.prepare_snapshot.as_ref();
+        let last_err = state.training.prepare_last_error.as_ref();
+
+        let stage_for = |tf: Timeframe| -> Option<&JobStageProgressDto> {
+            snap.and_then(|s| s.progress.stages.iter().find(|st| st.key == tf.as_str()))
+        };
+        let tf_ready = |tf: Timeframe| -> bool {
+            state.training.default_timeframe_ready(tf)
+                || stage_for(tf).is_some_and(|st| st.ready_to_train)
+        };
+        let early_1d_ready = tf_ready(Timeframe::D1);
+
+        let sim_fg = Chrome::sim_accent(cx);
+        let sim_bg = Chrome::sim_accent_soft(cx);
+        let (info_fg, info_bg) = Chrome::badge_info(cx);
+        let (neutral_fg, neutral_bg) = Chrome::badge_neutral(cx);
+        let (success_fg, success_bg) = Chrome::badge_success(cx);
+        let (warn_fg, warn_bg) = Chrome::badge_warning(cx);
+        let (danger_fg, danger_bg) = Chrome::badge_danger(cx);
+        let mono_font = cx.theme().mono_font_family.clone();
+
+        // Always-visible data source provenance strip (not started, preparing, ready, AND failed).
+        let source_primary = "主数据源：Binance 公开历史归档 (data.binance.vision)";
+        let source_verify = "核验源：OKX 公开现货 K 线（自动交叉核验，偏差 >0.5% 标警）";
+        let source_cache = "标的：BTC/USDT · 本地缓存可断点续传";
+        let sources_test_text = SharedString::from(format!(
+            "{source_primary} | {source_verify} | {source_cache}"
+        ));
+        let provenance_strip = h_flex()
+            .id("trn-data-sources")
+            .test_support()
+            .aria_label(sources_test_text.clone())
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .bg(Chrome::canvas(cx))
+            .border_1()
+            .border_color(Chrome::border_subtle(cx))
+            .rounded(cx.theme().radius)
+            .child(status_pill(source_primary, info_fg, info_bg))
+            .child(status_pill(source_verify, neutral_fg, neutral_bg))
+            .child(status_pill(source_cache, neutral_fg, neutral_bg))
+            .test_text(sources_test_text);
+
+        // Live visual preparation progress & error/retry panel (`#trn-prepare-progress`).
+        let progress_panel = (preparing || last_err.is_some()).then(|| {
+            let phase = snap
+                .map(|s| s.progress.phase.as_str())
+                .filter(|p| !p.is_empty())
+                .unwrap_or("正在连接公开行情源…");
+            let detail = snap
+                .map(|s| s.progress.detail.as_str())
+                .filter(|d| !d.is_empty())
+                .unwrap_or("正在从 Binance / OKX 下载公开历史 K 线并缓存在本机，可随时切换页面…");
+            let pct_opt = snap.and_then(|s| s.progress.percent);
+            let pct_label = pct_opt
+                .map(|p| format!("{p}%"))
+                .unwrap_or_else(|| "计算中…".to_string());
+            let bar_pct = pct_opt.unwrap_or(5).clamp(2, 100);
+            let elapsed_label = format_elapsed_mm_ss(snap.map_or(0, |s| s.elapsed_ms));
+            let step_badge = snap
+                .filter(|s| s.progress.total_steps > 0 && s.progress.current_step > 0)
+                .map(|s| format!("步骤 {}/{}", s.progress.current_step, s.progress.total_steps));
+            let records_prepared = snap.map_or(0, |s| s.progress.records_prepared);
+            let records_published = snap.map_or(0, |s| s.progress.records_published);
+            let counts_label = format!(
+                "已拉取 {} 根 · 已入库 {} 根",
+                format_thousands(records_prepared),
+                format_thousands(records_published)
+            );
+            let progress_summary = SharedString::from(if preparing {
+                format!("{phase} | {pct_label} | {elapsed_label} | {detail} | {counts_label}")
+            } else if let Some(err) = last_err {
+                format!("准备未完成：{}", err.message)
+            } else {
+                phase.to_string()
+            });
+
+            v_flex()
+                .id("trn-prepare-progress")
+                .test_support()
+                .aria_label(progress_summary.clone())
+                .w_full()
+                .p_3()
+                .gap_2()
+                .bg(Chrome::canvas(cx))
+                .border_1()
+                .border_color(if preparing {
+                    Chrome::blue(cx).opacity(0.4)
                 } else {
-                    format!(
-                        "正在准备比特币训练数据…已可开局：{}（其余级别完成后自动可用）",
-                        ready.join("、")
-                    )
-                }
-            }
-            None if preparing => {
-                "正在准备比特币训练数据…（可离开本页，完成后自动可用）".to_string()
-            }
-            Some(s) => s
-                .timeframes
-                .iter()
-                .map(|t| {
-                    format!(
-                        "{} {} 根{}",
-                        t.timeframe.as_str(),
-                        t.bar_count,
-                        match (t.candidate_ready, t.stale) {
-                            (Some(true), false) => "（可开局）",
-                            (Some(true), true) => "（可开局，后台待更新）",
-                            _ => "（需准备）",
-                        }
+                    danger_fg.opacity(0.4)
+                })
+                .rounded(cx.theme().radius)
+                .when(preparing, |box_el| {
+                    box_el
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(phase.to_string()),
+                                        )
+                                        .when_some(step_badge.clone(), |row, badge| {
+                                            row.child(status_pill(badge, info_fg, info_bg))
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .font_family(mono_font.clone())
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .font_semibold()
+                                                .text_color(Chrome::blue(cx))
+                                                .child(pct_label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(Chrome::caption(cx))
+                                                .child(format!("已用时 {elapsed_label}")),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(8.))
+                                .rounded(px(999.))
+                                .bg(Chrome::hover(cx))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded(px(999.))
+                                        .bg(Chrome::blue(cx))
+                                        .w(relative(f32::from(bar_pct) / 100.0)),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(200.))
+                                        .text_xs()
+                                        .text_color(Chrome::text_secondary(cx))
+                                        .child(detail.to_string()),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .font_family(mono_font.clone())
+                                                .text_xs()
+                                                .text_color(Chrome::caption(cx))
+                                                .child(counts_label.clone()),
+                                        )
+                                        .child(
+                                            Button::new("trn-cancel-prepare")
+                                                .xsmall()
+                                                .outline()
+                                                .label("取消准备")
+                                                .on_click(cx.listener(|panel, _, _, cx| {
+                                                    panel
+                                                        .controller
+                                                        .update(cx, |ctl, cx| ctl.cancel_prepare(cx));
+                                                })),
+                                        ),
+                                ),
+                        )
+                })
+                .when(preparing && early_1d_ready, |box_el| {
+                    let callout_text = SharedString::from(
+                        "日线 (1d) 已准备就绪！你现在就可以直接点击「新一局 · 日线 1d」开始练习，4小时与1小时数据将在后台继续准备，互不干扰。",
+                    );
+                    box_el.child(
+                        h_flex()
+                            .id("trn-1d-early-ready")
+                            .test_support()
+                            .aria_label(callout_text.clone())
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .gap_2()
+                            .items_center()
+                            .rounded(cx.theme().radius)
+                            .bg(success_bg)
+                            .border_1()
+                            .border_color(success_fg.opacity(0.35))
+                            .child(status_pill("可立即开局", success_fg, cx.theme().background))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(success_fg)
+                                    .child(callout_text.clone()),
+                            )
+                            .test_text(callout_text),
                     )
                 })
-                .collect::<Vec<_>>()
-                .join(" · "),
-            None => "比特币 BTC/USDT（币安为主、欧易核验）：开局时自动检查数据".to_string(),
+                .when(!preparing, |box_el| {
+                    box_el.when_some(last_err, |inner, err| {
+                        let err_msg = SharedString::from(format!(
+                            "训练数据准备未完成：{}（已完成的批次保留，可安全重试续传）",
+                            err.message
+                        ));
+                        inner.child(
+                            h_flex()
+                                .id("trn-prepare-error")
+                                .test_support()
+                                .aria_label(err_msg.clone())
+                                .w_full()
+                                .px_3()
+                                .py_2()
+                                .gap_2()
+                                .items_center()
+                                .justify_between()
+                                .flex_wrap()
+                                .rounded(cx.theme().radius)
+                                .bg(danger_bg)
+                                .border_1()
+                                .border_color(danger_fg.opacity(0.35))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(220.))
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(danger_fg)
+                                        .child(err_msg.clone()),
+                                )
+                                .child(
+                                    Button::new("trn-retry-prepare")
+                                        .xsmall()
+                                        .primary()
+                                        .label("重试准备（已下载批次自动续传）")
+                                        .on_click(cx.listener(|panel, _, window, cx| {
+                                            panel.dispatch_training(
+                                                Ok(TrainingUiAction::PrepareDefaultData),
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .test_text(err_msg),
+                        )
+                    })
+                })
+                .test_text(progress_summary)
         });
-        let mut row = h_flex().gap_1p5().items_center().flex_wrap();
+
+        // 3-Stage Timeframe Readiness Row (`#trn-data-status`) — ALWAYS visible!
+        let mut status_summary_parts = Vec::with_capacity(3);
+        let mut stage_cards = Vec::with_capacity(3);
         for tf in Timeframe::ALL {
-            row = row.child(
-                Button::new(SharedString::from(format!("trn-start-btc-{}", tf.as_str())))
+            let (title, _, key) = btc_timeframe_meta(tf);
+            let local_tf = state
+                .training
+                .data_status
+                .as_ref()
+                .and_then(|s| s.timeframes.iter().find(|t| t.timeframe == tf));
+            let live_stage = stage_for(tf);
+            let use_live = live_stage.is_some_and(|st| {
+                preparing || matches!(st.status.as_str(), "failed" | "cancelled")
+            });
+
+            let (badge_text, badge_fg, badge_bg, stat_text) = if use_live {
+                let st = live_stage.unwrap();
+                let active_src = if st.active_source.is_empty() {
+                    "Binance/OKX"
+                } else {
+                    st.active_source.as_str()
+                };
+                let bars = st
+                    .bars_fetched
+                    .max(local_tf.map_or(0, |local| local.bar_count));
+                let (pill_label, fg, bg) = match st.status.as_str() {
+                    "done" | "up_to_date" => {
+                        ("✓ 已就绪 · 可立即开局".to_string(), success_fg, success_bg)
+                    }
+                    "running" if st.ready_to_train => (
+                        format!("✓ 已就绪 · {active_src} 核验中"),
+                        success_fg,
+                        success_bg,
+                    ),
+                    "running" => (format!("⟳ 下载中 · {active_src}"), info_fg, info_bg),
+                    "failed" => ("✕ 失败".to_string(), danger_fg, danger_bg),
+                    "cancelled" => ("已取消".to_string(), warn_fg, warn_bg),
+                    _ if st.ready_to_train => {
+                        ("✓ 已就绪 · 可立即开局".to_string(), success_fg, success_bg)
+                    }
+                    _ => ("○ 排队中".to_string(), neutral_fg, neutral_bg),
+                };
+                let stat = if st.status == "running" {
+                    if let Some(total) = st.total_units.filter(|&t| t > 0) {
+                        if bars > 0 {
+                            format!(
+                                "{}/{} 批 · {} 根 K 线",
+                                st.completed_units,
+                                total,
+                                format_thousands(bars)
+                            )
+                        } else {
+                            format!("{}/{} 批", st.completed_units, total)
+                        }
+                    } else if bars > 0 {
+                        format!("{} 根 K 线", format_thousands(bars))
+                    } else {
+                        "正在连接公开行情…".to_string()
+                    }
+                } else if bars > 0 {
+                    format!("{} 根 K 线", format_thousands(bars))
+                } else if st.status == "pending" {
+                    "等待队列调度".to_string()
+                } else {
+                    "未入库".to_string()
+                };
+                (pill_label, fg, bg, stat)
+            } else if let Some(local) = local_tf {
+                let (pill_label, fg, bg) = match (local.candidate_ready, local.stale) {
+                    (Some(true), false) => ("✓ 已就绪 · 可立即开局", success_fg, success_bg),
+                    (Some(true), true) => ("✓ 已就绪 · 可更新", success_fg, success_bg),
+                    _ if local.bar_count > 0 => ("○ 数据不足 · 需准备", warn_fg, warn_bg),
+                    _ => ("○ 待准备", neutral_fg, neutral_bg),
+                };
+                let stat = if local.bar_count > 0 {
+                    format!("{} 根 K 线", format_thousands(local.bar_count))
+                } else {
+                    "尚未下载本地缓存".to_string()
+                };
+                (pill_label.to_string(), fg, bg, stat)
+            } else {
+                (
+                    "○ 待检查".to_string(),
+                    neutral_fg,
+                    neutral_bg,
+                    "开局时自动检查本地缓存".to_string(),
+                )
+            };
+
+            status_summary_parts.push(format!("{title}：{badge_text}（{stat_text}）"));
+            stage_cards.push(
+                v_flex()
+                    .id(SharedString::from(format!("trn-stage-{key}")))
+                    .test_support()
+                    .flex_1()
+                    .min_w(px(210.))
+                    .p_2p5()
+                    .gap_1p5()
+                    .bg(Chrome::canvas(cx))
+                    .border_1()
+                    .border_color(Chrome::border_subtle(cx))
+                    .rounded(cx.theme().radius)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(title),
+                            )
+                            .child(status_pill(badge_text, badge_fg, badge_bg)),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font.clone())
+                            .text_xs()
+                            .text_color(Chrome::caption(cx))
+                            .child(stat_text),
+                    ),
+            );
+        }
+        let status_summary = SharedString::from(status_summary_parts.join(" | "));
+        let timeframe_row = h_flex()
+            .id("trn-data-status")
+            .test_support()
+            .aria_label(status_summary.clone())
+            .w_full()
+            .gap_2()
+            .flex_wrap()
+            .children(stage_cards)
+            .test_text(status_summary);
+
+        // Quick-start primary & secondary action hierarchy.
+        let mut action_row = h_flex().w_full().gap_2().items_center().flex_wrap();
+        for tf in Timeframe::ALL {
+            let (_, btn_label, key) = btc_timeframe_meta(tf);
+            let is_primary = tf == Timeframe::D1;
+            action_row = action_row.child(
+                Button::new(SharedString::from(format!("trn-start-btc-{key}")))
                     .small()
-                    .when(tf == Timeframe::D1, |b| b.primary())
-                    .when(tf != Timeframe::D1, |b| b.outline())
-                    .disabled(preparing && !state.training.default_timeframe_ready(tf))
-                    .label(SharedString::from(format!(
-                        "新一局 · 比特币 {}",
-                        tf.as_str()
-                    )))
+                    .when(is_primary, |b| b.primary())
+                    .when(!is_primary, |b| b.outline())
+                    .disabled(preparing && !tf_ready(tf))
+                    .label(btn_label)
                     .on_click(cx.listener(move |panel, _, window, cx| {
                         panel.dispatch_training(
                             Ok(TrainingUiAction::StartDefaultRun {
@@ -1819,33 +2217,14 @@ impl CenterWorkspacePanel {
                             window,
                             cx,
                         );
-                        panel.ensure_training_ticker(window, cx);
                     })),
             );
         }
-        row = row
-            .child(
-                Button::new("trn-start-hidden")
-                    .small()
-                    .ghost()
-                    .selected(hidden)
-                    .label(if hidden {
-                        "隐藏模式：开"
-                    } else {
-                        "隐藏模式：关"
-                    })
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        let mut g = panel.state.lock().unwrap();
-                        g.training.new_run_draft.hidden_mode =
-                            !g.training.new_run_draft.hidden_mode;
-                        cx.notify();
-                    })),
-            )
-            .child(
+        if !preparing {
+            action_row = action_row.child(
                 Button::new("trn-prepare-data")
                     .small()
-                    .ghost()
-                    .disabled(preparing)
+                    .outline()
                     .label("准备 / 更新训练数据")
                     .on_click(cx.listener(|panel, _, window, cx| {
                         panel.dispatch_training(
@@ -1853,52 +2232,102 @@ impl CenterWorkspacePanel {
                             window,
                             cx,
                         );
-                        panel.ensure_training_ticker(window, cx);
                     })),
+            );
+        }
+
+        let utility_row = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                filter_pill(
+                    "trn-start-hidden",
+                    if hidden {
+                        "盲测隐藏模式：开（隐藏真实日期与标的，避免事后诸葛亮）"
+                    } else {
+                        "盲测隐藏模式：关（显示真实日期与标的）"
+                    },
+                    hidden,
+                    cx,
+                )
+                .on_click(cx.listener(|panel, _, _, cx| {
+                    let mut g = panel.state.lock().unwrap();
+                    g.training.new_run_draft.hidden_mode = !g.training.new_run_draft.hidden_mode;
+                    cx.notify();
+                })),
             )
-            .child(self.side_panel_button(
-                "trn-list-open-history",
-                "训练历史",
-                TrainingSidePanel::History,
-                cx,
-            ))
-            .child(self.side_panel_button(
-                "trn-list-open-analysis",
-                "账户分析",
-                TrainingSidePanel::Analysis,
-                cx,
-            ))
-            .child(self.side_panel_button(
-                "trn-list-open-transfer",
-                "资金划转",
-                TrainingSidePanel::Transfer,
-                cx,
-            ));
-        v_flex()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .flex_wrap()
+                    .child(self.side_panel_button(
+                        "trn-list-open-history",
+                        "训练历史",
+                        TrainingSidePanel::History,
+                        cx,
+                    ))
+                    .child(self.side_panel_button(
+                        "trn-list-open-analysis",
+                        "账户分析",
+                        TrainingSidePanel::Analysis,
+                        cx,
+                    ))
+                    .child(self.side_panel_button(
+                        "trn-list-open-transfer",
+                        "资金划转",
+                        TrainingSidePanel::Transfer,
+                        cx,
+                    )),
+            );
+
+        section_card(cx)
             .id("trn-default-btc-card")
             .test_support()
-            .w_full()
-            .gap_1p5()
-            .p_2()
-            .border_1()
-            .border_color(cx.theme().primary)
-            .rounded(cx.theme().radius)
+            .border_color(sim_fg.opacity(0.45))
             .child(
-                div()
-                    .text_sm()
-                    .font_semibold()
-                    .child("比特币训练（练习账户 USDT）"),
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("比特币实战模拟训练（BTC/USDT）"),
+                            )
+                            .child(status_pill("零风险模拟 · 新手推荐", sim_fg, sim_bg)),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_xs()
+                            .text_color(Chrome::caption(cx))
+                            .child("跨局练习账户 · 默认 100,000 USDT · 与真实资产完全隔离"),
+                    ),
             )
-            .child(row)
             .child(
                 div()
-                    .id("trn-data-status")
-                    .test_support()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(status.clone())
-                    .test_text(status),
+                    .text_color(Chrome::text_secondary(cx))
+                    .child("用 2017 年至今的真实比特币（BTC/USDT）历史 K 线进行模拟买卖练习（跨局练习账户默认 100,000 USDT，与你的真实资产完全隔离）。「准备训练数据」会自动下载公开历史 K 线并缓存在本机，支持离线反复训练，无需任何交易所账号或 API Key。"),
             )
+            .child(provenance_strip)
+            .when_some(progress_panel, |card, panel| card.child(panel))
+            .child(timeframe_row)
+            .child(action_row)
+            .child(utility_row)
             .into_any_element()
     }
 }
