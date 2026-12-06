@@ -137,16 +137,17 @@ class QuickGateTests(unittest.TestCase):
         all_mods = quick_gate.script_test_modules([], True, quick_gate.ROOT)
         self.assertIn("test_generate_icon", all_mods)
 
-    def test_dev_feature_widening_collapses_multi_crate_subset_to_workspace(self):
+    def test_dev_feature_widening_collapses_non_matching_subsets_to_workspace(self):
         with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:
             root = Path(tmp)
             _write_workspace(root, dev_widening_ui=True)
-            # Leaf crate alone does not include dev-widening `ui-c`.
+            # Leaf crate excluding dev-widening `ui-c` collapses to `--workspace` so Cargo does
+            # not drop `ui-c`'s transitive features and trigger a duplicate full rebuild.
             self.assertEqual(
                 quick_gate.crate_scope(["crates/cli-d/src/main.rs"], False, root),
-                ["-p", "cli-d"],
+                ["--workspace"],
             )
-            # Multi-crate subset including dev-widening `ui-c` collapses to `--workspace`.
+            # Multi-crate subset including dev-widening `ui-c` also collapses to `--workspace`.
             self.assertEqual(
                 quick_gate.crate_scope(["crates/ui-c/src/lib.rs"], False, root),
                 ["--workspace"],
@@ -155,9 +156,19 @@ class QuickGateTests(unittest.TestCase):
                 quick_gate.crate_scope(["crates/app-b/src/lib.rs"], False, root),
                 ["--workspace"],
             )
-        # Real repository graph detects delta-desktop's gpui-kit/test-support dev feature.
+        # Real repository graph detects delta-desktop's gpui-kit/test-support dev feature:
+        # editing delta-desktop alone stays `-p delta-desktop` (already unified), whereas
+        # editing delta-cli alone collapses to `--workspace` to avoid feature-split thrashing.
         _, _, real_widening = quick_gate.workspace_graph(quick_gate.ROOT)
-        self.assertIn("delta-desktop", real_widening)
+        self.assertEqual(real_widening, {"delta-desktop"})
+        self.assertEqual(
+            quick_gate.crate_scope(["crates/delta-desktop/src/lib.rs"], False, quick_gate.ROOT),
+            ["-p", "delta-desktop"],
+        )
+        self.assertEqual(
+            quick_gate.crate_scope(["crates/delta-cli/src/main.rs"], False, quick_gate.ROOT),
+            ["--workspace"],
+        )
 
     def test_changed_files_since_base_includes_branch_commits_and_working_tree(self):
         with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:

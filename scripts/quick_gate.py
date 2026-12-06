@@ -196,10 +196,18 @@ def crate_scope(files: list[str], everything: bool, root: Path = ROOT) -> list[s
                 affected.add(dependent)
                 queue.append(dependent)
 
-    # Collapse to `--workspace` when every crate is affected or when a multi-crate subset includes
-    # a crate with dev-dependency feature widening (such as delta-desktop -> gpui-kit/test-support),
-    # preventing `-p` vs `--workspace` feature-unification cache thrashing.
-    if affected == set(dir_to_pkg.values()) or (len(affected) > 1 and (affected & dev_widening)):
+    # Collapse to `--workspace` when every crate is affected or when the workspace has a
+    # feature-widening member (such as delta-desktop -> gpui-kit/test-support) and the selected
+    # subset is not solely that single widening crate:
+    # - Selecting a leaf crate without the widening crate (e.g. `-p delta-cli`) drops transitive
+    #   feature unification and forces a full-workspace recompile + duplicate `target/debug/deps`.
+    # - Selecting a multi-crate subset containing the widening crate risks `-p` vs `--workspace`
+    #   feature-unification churn.
+    # Editing only the single widening crate itself (`affected == dev_widening`) stays `-p <crate>`,
+    # since it already activates the unified feature set while skipping unrelated tests.
+    if affected == set(dir_to_pkg.values()) or (
+        dev_widening and not (len(affected) == 1 and affected == dev_widening)
+    ):
         return ["--workspace"]
     args: list[str] = []
     for crate in sorted(affected):

@@ -314,8 +314,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "本地参考、未跟踪文件、公开边界与阶段整理",
-      "reviewed": "2026-11-24",
-      "basis": "D-10、D-18、D-20；DELTA_REFERENCE_DIR 发现、仓库外 reference 索引、忽略目录与四分类阶段清理；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-10、D-18、D-20；DELTA_REFERENCE_DIR 发现、仓库外 reference 索引、忽略目录与四分类阶段清理；2026-11-24 D-38 流程统一；2026-12-06 同步 clean_artifacts 过期 Cargo deps 清理与 --bin delta-cli 特性统一约定"
     },
     {
       "path": "docs/dev-rules/quality-gates.md",
@@ -324,7 +324,7 @@
       "owner": "维护者",
       "scope": "验证与交付门禁",
       "reviewed": "2026-12-06",
-      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一；2026-12-06 同步 quick_gate --base/dev-feature 合并与 CI/Release 分层"
+      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一；2026-12-06 同步 quick_gate --base/dev-feature 收口与 CI/Release 分层"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
