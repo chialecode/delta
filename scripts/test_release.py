@@ -255,17 +255,22 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         parts = re.split(r"(?m)^  ([a-z0-9_-]+):\n", jobs_text)
         for idx in range(1, len(parts), 2):
             job_blocks[parts[idx]] = parts[idx + 1]
-        self.assertEqual(set(job_blocks.keys()), {"plan", "check", "build"})
+        self.assertEqual(set(job_blocks.keys()), {"plan", "idle-audit", "check", "build"})
 
-        # All jobs: restricted to refs/heads/main, read-only permissions, checkout disables
-        # credential persistence.
+        # All jobs: restricted to refs/heads/main, read-only permissions (actions: read ONLY on
+        # `plan`), checkout disables credential persistence.
         for job_name, block in job_blocks.items():
             with self.subTest(job=job_name):
-                self.assertRegex(block, r"(?m)^    if:\s*github\.ref == 'refs/heads/main'\s*$")
                 self.assertRegex(
-                    block,
-                    r"(?ms)^    permissions:\n      contents:\s*read\s*$",
+                    block, r"(?m)^    if:\s*github\.ref == 'refs/heads/main'(?:\s*$| && )"
                 )
+                perm_match = re.search(r"(?ms)^    permissions:\n((?:      [a-z0-9_-]+:\s*\S+\n)+)", block)
+                self.assertIsNotNone(perm_match, f"{job_name} missing explicit permissions block")
+                perms = dict(re.findall(r"(?m)^      ([a-z0-9_-]+):\s*(\S+)\s*$", perm_match.group(1)))
+                if job_name == "plan":
+                    self.assertEqual(perms, {"contents": "read", "actions": "read"})
+                else:
+                    self.assertEqual(perms, {"contents": "read"})
                 self.assertNotIn(": write", block)
                 checkout_steps = [
                     step
@@ -276,15 +281,49 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 for step in checkout_steps:
                     self.assertIn("persist-credentials: false", step)
 
-        # Runners and job DAG.
+        # Runners, job DAG, and Option A HEAD-changed gating.
         self.assertRegex(job_blocks["plan"], r"(?m)^    runs-on:\s*ubuntu-24\.04\s*$")
+        self.assertRegex(job_blocks["plan"], r"(?m)^    if:\s*github\.ref == 'refs/heads/main'\s*$")
+        self.assertIn("--plan --check-head-changed", job_blocks["plan"])
+        self.assertIn("run_heavy: ${{ steps.plan.outputs.run_heavy }}", job_blocks["plan"])
+
+        self.assertRegex(job_blocks["idle-audit"], r"(?m)^    runs-on:\s*ubuntu-24\.04\s*$")
+        self.assertRegex(job_blocks["idle-audit"], r"(?m)^    needs:\s*\[plan\]\s*$")
+        self.assertRegex(
+            job_blocks["idle-audit"],
+            r"(?m)^    if:\s*github\.ref == 'refs/heads/main' && needs\.plan\.outputs\.run_heavy != 'true'\s*$",
+        )
+        self.assertIn("scripts/check_docs.py", job_blocks["idle-audit"])
+        self.assertIn("scripts/deps.py --audit", job_blocks["idle-audit"])
+        self.assertNotIn("cargo ", job_blocks["idle-audit"])
+
         self.assertRegex(job_blocks["check"], r"(?m)^    runs-on:\s*windows-2025\s*$")
         self.assertRegex(job_blocks["check"], r"(?m)^    needs:\s*\[plan\]\s*$")
+        self.assertRegex(
+            job_blocks["check"],
+            r"(?m)^    if:\s*github\.ref == 'refs/heads/main' && needs\.plan\.outputs\.run_heavy == 'true'\s*$",
+        )
+        # Fail-fast OSV audit must run before Rust toolchain installation / clippy / tests.
+        check_block = job_blocks["check"]
+        self.assertLess(
+            check_block.index("scripts/deps.py --audit"),
+            check_block.index("rustup toolchain install"),
+        )
+        self.assertLess(
+            check_block.index("scripts/deps.py --audit"),
+            check_block.index("cargo clippy"),
+        )
+
         self.assertRegex(job_blocks["build"], r"(?m)^    runs-on:\s*windows-2025\s*$")
         self.assertRegex(job_blocks["build"], r"(?m)^    needs:\s*\[plan,\s*check\]\s*$")
+        self.assertRegex(
+            job_blocks["build"],
+            r"(?m)^    if:\s*github\.ref == 'refs/heads/main' && needs\.plan\.outputs\.run_heavy == 'true'\s*$",
+        )
 
         # Secret UPDATE_SIGNING_KEY_PEM must appear ONLY inside the signing step of `build`.
         self.assertNotIn("UPDATE_SIGNING_KEY_PEM", job_blocks["plan"])
+        self.assertNotIn("UPDATE_SIGNING_KEY_PEM", job_blocks["idle-audit"])
         self.assertNotIn("UPDATE_SIGNING_KEY_PEM", job_blocks["check"])
         build_block = job_blocks["build"]
         self.assertRegex(build_block, r"(?m)^    environment:\s*release\s*$")
@@ -302,6 +341,166 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("retention-days: 7", upload_steps[0])
         self.assertIn("if-no-files-found: error", upload_steps[0])
         self.assertIn("overwrite: true", upload_steps[0])
+
+
+class ReleaseHeavyGateTests(unittest.TestCase):
+    def test_workflow_dispatch_always_runs_heavy_without_api_call(self):
+        def boom(*_args):
+            self.fail("workflow_dispatch must not query workflow runs API")
+
+        run_heavy, reason = release.decide_heavy_run(
+            event_name="workflow_dispatch",
+            current_sha="a" * 40,
+            repo="chialecode/delta",
+            fetch_runs=boom,
+        )
+        self.assertTrue(run_heavy)
+        self.assertIn("workflow_dispatch", reason)
+
+    def test_schedule_skips_heavy_only_when_prior_successful_sha_matches(self):
+        sha = "1" * 40
+        older = "2" * 40
+
+        # Same HEAD SHA -> idle week (skip heavy).
+        run_heavy, reason = release.decide_heavy_run(
+            event_name="schedule",
+            current_sha=sha,
+            repo="chialecode/delta",
+            current_run_id="999",
+            fetch_runs=lambda *_a: {
+                "workflow_runs": [
+                    {"id": 999, "head_sha": sha, "conclusion": "success"},
+                    {"id": 998, "head_sha": sha, "conclusion": "success"},
+                ]
+            },
+        )
+        self.assertFalse(run_heavy)
+        self.assertIn("unchanged", reason)
+
+        # Different HEAD SHA -> active week (run heavy).
+        run_heavy, reason = release.decide_heavy_run(
+            event_name="schedule",
+            current_sha=sha,
+            repo="chialecode/delta",
+            current_run_id="999",
+            fetch_runs=lambda *_a: {
+                "workflow_runs": [
+                    {"id": 998, "head_sha": older, "conclusion": "success"},
+                ]
+            },
+        )
+        self.assertTrue(run_heavy)
+        self.assertIn("changed", reason)
+
+        # Failed run on same SHA is ignored; falls back to older successful SHA -> run heavy.
+        run_heavy, _ = release.decide_heavy_run(
+            event_name="schedule",
+            current_sha=sha,
+            repo="chialecode/delta",
+            fetch_runs=lambda *_a: {
+                "workflow_runs": [
+                    {"id": 998, "head_sha": sha, "conclusion": "failure"},
+                    {"id": 997, "head_sha": older, "conclusion": "success"},
+                ]
+            },
+        )
+        self.assertTrue(run_heavy)
+
+    def test_schedule_fails_open_on_empty_history_api_error_or_malformed_payload(self):
+        sha = "a" * 40
+        cases = [
+            ("empty runs", lambda *_a: {"workflow_runs": []}),
+            ("missing head_sha", lambda *_a: {"workflow_runs": [{"id": 1, "conclusion": "success"}]}),
+            ("malformed payload", lambda *_a: {"workflow_runs": "not-a-list"}),
+            ("network error", lambda *_a: (_ for _ in ()).throw(OSError("timeout"))),
+            ("bad json", lambda *_a: (_ for _ in ()).throw(ValueError("bad json"))),
+        ]
+        for label, fetcher in cases:
+            with self.subTest(case=label):
+                run_heavy, _ = release.decide_heavy_run(
+                    event_name="schedule",
+                    current_sha=sha,
+                    repo="chialecode/delta",
+                    fetch_runs=fetcher,
+                )
+                self.assertTrue(run_heavy)
+
+        # Missing current_sha also fails open.
+        run_heavy, _ = release.decide_heavy_run(
+            event_name="schedule",
+            current_sha="",
+            repo="chialecode/delta",
+            fetch_runs=lambda *_a: self.fail("should fail open before API call"),
+        )
+        self.assertTrue(run_heavy)
+
+    def test_write_github_outputs_includes_run_heavy_fields_when_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.txt"
+            release.write_github_outputs(
+                {
+                    "release": True,
+                    "version": "0.1.2",
+                    "tag": "v0.1.2",
+                    "previous_tag": "v0.1.1",
+                    "commit_count": 3,
+                    "reason": "3 commit(s) since v0.1.1",
+                    "run_heavy": False,
+                    "heavy_reason": "main HEAD unchanged",
+                },
+                out,
+            )
+            raw = out.read_bytes()
+            self.assertNotIn(b"\r\n", raw)
+            text = raw.decode("utf-8")
+            self.assertIn("run_heavy=false\n", text)
+            self.assertIn("heavy_reason=main HEAD unchanged\n", text)
+
+
+class CiWorkflowAndPrTemplateContractTests(unittest.TestCase):
+    def test_ci_workflow_has_no_event_path_filters_and_enforces_pinning_and_scope(self):
+        ci_path = REPO_ROOT / ".github/workflows/ci.yml"
+        raw = ci_path.read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "ci.yml must be UTF-8 without BOM")
+        text = raw.decode("utf-8")
+        self.assertNotIn("\r\n", text, "ci.yml must use LF line endings")
+
+        # Required check `repository-quality` must never be skipped by event-level path filters.
+        on_match = re.search(r"(?ms)^on:\n(.*?)\npermissions:", text)
+        self.assertIsNotNone(on_match, "missing top-level `on:` section before `permissions:`")
+        on_body = on_match.group(1)
+        self.assertNotRegex(on_body, r"(?m)^\s*paths(-ignore)?:")
+
+        self.assertIn("repository-quality:", text)
+        self.assertNotIn(": write", text)
+        self.assertIn("fetch-depth: 0", text)
+        self.assertIn("persist-credentials: false", text)
+        self.assertIn("quick_gate.py --ci-scope", text)
+        self.assertIn("quick_gate.py --prune-ci-target", text)
+
+        policy = json.loads((REPO_ROOT / ".github/actions-policy.json").read_text(encoding="utf-8"))
+        allowed = set(policy["selectedActions"]["patterns_allowed"])
+        uses = re.findall(r"uses:\s*([^\s#]+)", text)
+        self.assertGreaterEqual(len(uses), 2)
+        for ref in uses:
+            match = re.fullmatch(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40})", ref)
+            self.assertIsNotNone(match, f"ci.yml action not pinned to 40-char SHA: {ref}")
+            self.assertIn(f"{match.group(1)}@*", allowed)
+
+    def test_pr_template_uses_plain_bullets_with_no_tasklist_checkboxes(self):
+        tpl_path = REPO_ROOT / ".github/PULL_REQUEST_TEMPLATE.md"
+        raw = tpl_path.read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "PR template must be UTF-8 without BOM")
+        text = raw.decode("utf-8")
+        self.assertNotIn("\r\n", text, "PR template must use LF line endings")
+        self.assertNotRegex(
+            text,
+            r"(?m)^\s*-\s*\[[ xX]\]",
+            "PR template must not contain Markdown tasklist checkboxes (`- [ ]`)",
+        )
+        self.assertIn("- 通过：", text)
+        self.assertIn("- not-run：", text)
+        self.assertIn("不要在 PR 正文里写 `- [ ]`", text)
 
 
 if __name__ == "__main__":

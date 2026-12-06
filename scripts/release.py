@@ -16,13 +16,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RELEASE_KEY_JSON = REPO_ROOT / "crates/delta-app/src/release-signing-key.json"
@@ -118,6 +122,83 @@ def compute_plan(root: Path = REPO_ROOT) -> dict[str, object]:
     }
 
 
+def fetch_workflow_runs(
+    repo: str,
+    workflow_file: str,
+    branch: str,
+    token: str = "",
+) -> dict:
+    """Fetch recent successful GitHub Actions workflow runs for `workflow_file` on `branch`."""
+    url = (
+        f"https://api.github.com/repos/{repo}/actions/workflows/"
+        f"{workflow_file}/runs?branch={branch}&status=success&per_page=10"
+    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "delta-release-planner",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("workflow runs response is not a JSON object")
+    return payload
+
+
+def decide_heavy_run(
+    *,
+    event_name: str,
+    current_sha: str,
+    repo: str,
+    workflow_file: str = "release.yml",
+    branch: str = "main",
+    token: str = "",
+    current_run_id: str = "",
+    fetch_runs: Callable[[str, str, str, str], dict] | None = None,
+) -> tuple[bool, str]:
+    """Decide whether weekly Release Build Check should execute heavy Windows jobs (Option A).
+
+    - `workflow_dispatch` ALWAYS returns `(True, ...)`.
+    - `schedule` compares `current_sha` against the latest prior successful `release.yml` run's
+      `head_sha` on `branch`, failing open to `(True, ...)` on missing history or any API error.
+    """
+    if event_name == "workflow_dispatch":
+        return True, "workflow_dispatch always runs full check and build"
+    sha = current_sha.strip()
+    slug = repo.strip()
+    if not sha or not slug:
+        return True, "missing current sha or repository; failing open to full run"
+
+    fetcher = fetch_runs or fetch_workflow_runs
+    try:
+        payload = fetcher(slug, workflow_file, branch, token)
+    except (OSError, http.client.HTTPException, urllib.error.URLError, ValueError) as exc:
+        return True, f"workflow runs API unavailable ({exc}); failing open to full run"
+
+    runs = payload.get("workflow_runs")
+    if not isinstance(runs, list):
+        return True, "workflow runs payload missing list; failing open to full run"
+
+    prior_runs = [
+        run
+        for run in runs
+        if isinstance(run, dict)
+        and (not current_run_id or str(run.get("id", "")) != current_run_id)
+        and run.get("conclusion") in (None, "success")
+    ]
+    if not prior_runs:
+        return True, f"no prior successful {workflow_file} run on {branch}"
+
+    last_sha = str(prior_runs[0].get("head_sha") or "").strip()
+    if not last_sha:
+        return True, "prior successful run missing head_sha; failing open to full run"
+    if last_sha == sha:
+        return False, f"{branch} HEAD {sha[:12]} unchanged since last successful run"
+    return True, f"{branch} HEAD changed ({last_sha[:12]} -> {sha[:12]})"
+
+
 def write_github_outputs(plan: dict[str, object], output_path: Path) -> None:
     lines = [
         f"release={'true' if plan['release'] else 'false'}",
@@ -127,6 +208,10 @@ def write_github_outputs(plan: dict[str, object], output_path: Path) -> None:
         f"commit_count={plan['commit_count']}",
         f"reason={plan['reason']}",
     ]
+    if "run_heavy" in plan:
+        lines.append(f"run_heavy={'true' if plan['run_heavy'] else 'false'}")
+    if "heavy_reason" in plan:
+        lines.append(f"heavy_reason={plan['heavy_reason']}")
     with open(output_path, "a", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(lines) + "\n")
 
@@ -293,6 +378,11 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true", help="compute weekly release plan from git tags")
     mode.add_argument("--bundle", action="store_true", help="assemble and validate signed release bundle")
+    parser.add_argument(
+        "--check-head-changed",
+        action="store_true",
+        help="with --plan, decide whether heavy Windows jobs should run (Option A HEAD-changed gate)",
+    )
     parser.add_argument("--version", help="release version 0.1.N (for --bundle)")
     parser.add_argument("--previous-tag", default="", help="previous release tag (for --bundle notes)")
     parser.add_argument("--release-dir", type=Path, help="output directory from delta-cli release-build")
@@ -302,6 +392,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.plan:
             plan = compute_plan(REPO_ROOT)
+            if args.check_head_changed:
+                run_heavy, heavy_reason = decide_heavy_run(
+                    event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
+                    current_sha=os.environ.get("GITHUB_SHA", ""),
+                    repo=os.environ.get("GITHUB_REPOSITORY", REPO_SLUG),
+                    token=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", ""),
+                    current_run_id=os.environ.get("GITHUB_RUN_ID", ""),
+                )
+                plan["run_heavy"] = run_heavy
+                plan["heavy_reason"] = heavy_reason
             gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
             if gh_out:
                 write_github_outputs(plan, Path(gh_out))

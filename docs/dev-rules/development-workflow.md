@@ -34,7 +34,7 @@
 2. **实现**：完整实现正常流程与关键失败恢复路径；金额、数据来源质量、隔离、证据与恢复不因 MVP 放宽；同步更新受影响的需求、设计、验收与证据。
 3. **验证**：跑[快速门禁](quality-gates.md#gate-tiers) `python scripts/quick_gate.py`；发布前以及改到打包、安装、更新、签名或发布链路时跑整套 `verify-stage`。
 4. **提交**：Conventional Commits（`feat: …`、`fix(training): …`），每个提交 `git commit -s`。一个 PR 只做一件事；PR 合并时 squash 成一个提交，分支里提交几次都可以。
-5. **PR**：push 后建 PR，按模板写关联 issue、做了什么、验证（命令 / 被测源码指纹 / 结果 / 未运行项）、风险。碰了高风险清单就加 `risk:high` 标签。
+5. **PR**：push 后建 PR，按模板写关联 issue、做了什么、验证（命令 / 被测源码指纹 / 结果 / 未运行项）、风险。验证记录统一用普通列表 `- `，不要在 PR 正文里写 `- [ ]` 任务复选框（CI 状态由 GitHub Checks 原生追踪；若 PR 正文确有显式任务清单，Agent 合并前须用 `gh pr edit` 同步勾完）。碰了高风险清单就加 `risk:high` 标签。
 6. **审查**：CI `repository-quality` 通过后，由干净上下文的审查者（新开的子代理，或交给另一个 Agent）按 [REVIEW](../../REVIEW.md) 审查完整改动；作者不能自己审自己。阻塞项修完再审。
 7. **审核前更新本机开发版与合并**：低风险 PR 在 CI 与独立审查通过后由 Agent `gh pr merge <号> --squash --match-head-commit <头提交>` 合并；需要用户审核/实测的 PR（包括全部 `risk:high` PR 与界面/行为变更 PR）在请用户审核前，先在干净的 PR 分支上执行[开发版自动安装](#dev-install-at-handoff)，把回执（含版本、`sourceFingerprint`、`gitBranch`、`gitCommit`）写进 PR 正文或 `Agent：` 评论，保持 PR 打开等用户先测试再审核与合并。不轮询长挂命令（如 `gh pr checks --watch`）。
 8. **合并后**：本地 `git switch main && git pull --ff-only`，运行[开发版自动安装](#dev-install-at-handoff)保持 `main` 与本机开发版同步；在 issue 或对话里报告结果与一个首选下一步。
