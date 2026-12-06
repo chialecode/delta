@@ -5,13 +5,16 @@ everything else under .local/ is listed with its size for a human decision
 (docs/dev-rules/local-files-and-references.md#build-artifacts).
 
   1. target/**/incremental            rustc incremental cache (rebuilt on demand)
-  2. dist/                            installers: newest per identity (with .package.json)
-  3. .local/reports/<stage>/logs-*    gate logs: newest per stage + any cited in tracked docs
-  4. .local/reports/m2/packages       M2 portable packages: latest run + fingerprints cited
+  2. target/**/deps & .fingerprint    superseded old Cargo hash artifacts in target/ and
+                                      .local/target-packages/ (newest hash per crate stem is
+                                      always kept; up to 3 hashes within --stale-deps-days stay)
+  3. dist/                            installers: newest per identity (with .package.json)
+  4. .local/reports/<stage>/logs-*    gate logs: newest per stage + any cited in tracked docs
+  5. .local/reports/m2/packages       M2 portable packages: latest run + fingerprints cited
                                       in tracked docs (archived stage results)
-  5. licenses-<uuid>/, stage-*/       packaging scratch directories
-  6. .local/reports/m3/packages       build/makensis logs: newest per identity
-  7. .local/tmp/*                     temporary files
+  6. licenses-<uuid>/, stage-*/       packaging scratch directories
+  7. .local/reports/m3/packages       build/makensis logs: newest per identity
+  8. .local/tmp/*                     temporary files
   --cargo                             also the whole target/ and .local/target-packages/
 
 Uses only the Python 3.12 standard library. Never touches tracked files or workers/.
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -34,6 +38,11 @@ ROOT = Path(__file__).resolve().parent.parent
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 IDENTITIES = ("delta-dev-test", "delta-test", "delta-dev", "delta")
 SEMVER_CORE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+CARGO_HASHED_ARTIFACT = re.compile(r"^(?P<stem>.+)-(?P<hash>[0-9a-f]{16})(?:\.(?P<ext>.+))?$")
+CARGO_HASHED_DIR = re.compile(r"^(?P<stem>.+)-(?P<hash>[0-9a-f]{16})$")
+DEFAULT_STALE_DEPS_DAYS = 7
+DEFAULT_KEEP_DEPS_HASHES = 3
+SUMMARY_REASONS = ("stale cargo deps", "stale cargo fingerprint")
 
 
 def is_link_or_junction(path: Path) -> bool:
@@ -175,22 +184,165 @@ def prune_descendants(
     return pruned
 
 
+def iter_cargo_profile_dirs(target_root: Path) -> list[Path]:
+    """Return non-linked Cargo profile directories (`debug`/`release`) under `target_root`."""
+    if not target_root.is_dir() or is_link_or_junction(target_root):
+        return []
+    profiles: list[Path] = []
+    for child in sorted(target_root.iterdir()):
+        if not child.is_dir() or is_link_or_junction(child):
+            continue
+        if child.name in ("debug", "release"):
+            profiles.append(child)
+            continue
+        # Target triple layout such as `<target-root>/x86_64-pc-windows-msvc/release`.
+        for sub in sorted(child.iterdir()):
+            if sub.is_dir() and not is_link_or_junction(sub) and sub.name in ("debug", "release"):
+                profiles.append(sub)
+    return profiles
+
+
+def _unit_bucket(hash_items: list[tuple[str, str, float, Path]]) -> tuple[str, str]:
+    """Return `(canonical_crate, unit_kind)` for all `deps/` files sharing one 16-hex hash.
+
+    Cargo writes `lib<crate>-<hash>.rlib`/`.rmeta` alongside `<crate>-<hash>.d` (without `lib`),
+    so grouping by hash first keeps `.d` bound to its `.rlib`/`.rmeta` atomically. Deriving the
+    canonical crate name by stripping one `lib` prefix from `.rlib`/`.rmeta` stems avoids
+    double-stripping crates whose own name starts with `lib` (such as `libc` or `libsqlite3_sys`).
+    Separating `rlib`, `rmeta` (clippy/check), `dll` (proc-macro), and `exe` (bin/test) prevents
+    `clippy` metadata builds from evicting active `build`/`test` artifacts.
+    """
+    exts = {ext.lower() for _, ext, _, _ in hash_items if ext}
+    stems = sorted({stem for stem, _, _, _ in hash_items})
+    lib_stems = sorted(
+        {stem for stem, ext, _, _ in hash_items if ext.lower() in {"rlib", "rmeta"}}
+    )
+    canonical = lib_stems[0].removeprefix("lib") if lib_stems else stems[0]
+    if "exe" in exts:
+        kind = "exe"
+    elif "dll" in exts:
+        kind = "dll"
+    elif "rlib" in exts:
+        kind = "rlib"
+    elif "rmeta" in exts:
+        kind = "rmeta"
+    else:
+        kind = "other"
+    return canonical, kind
+
+
+def _parse_non_negative_days(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid days value: {raw!r}") from exc
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"--stale-deps-days must be a finite number >= 0, got {raw!r}")
+    return value
+
+
+def collect_stale_cargo_deps(
+    profile_dir: Path,
+    *,
+    stale_days: float = DEFAULT_STALE_DEPS_DAYS,
+    keep_hashes: int = DEFAULT_KEEP_DEPS_HASHES,
+) -> list[tuple[str, Path]]:
+    """Collect superseded hashed artifacts in `<profile>/deps` and matching `.fingerprint` dirs.
+
+    All files sharing a 16-hex hash (including `lib<crate>-<hash>.rlib` and `<crate>-<hash>.d`)
+    are kept or removed atomically. Within each `(canonical_crate, unit_kind)` bucket, the newest
+    hash is always kept regardless of age, plus up to `keep_hashes` total hashes whose mtime is
+    within `stale_days` of that bucket's newest hash.
+    """
+    if not math.isfinite(stale_days) or stale_days < 0:
+        raise ValueError(f"stale_days must be a finite number >= 0, got {stale_days!r}")
+
+    deps_dir = profile_dir / "deps"
+    if not deps_dir.is_dir() or is_link_or_junction(deps_dir):
+        return []
+
+    by_hash: dict[str, list[tuple[str, str, float, Path]]] = {}
+    for entry in deps_dir.iterdir():
+        if is_link_or_junction(entry) or not entry.is_file():
+            continue
+        match = CARGO_HASHED_ARTIFACT.fullmatch(entry.name)
+        if not match:
+            continue
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:
+            continue
+        by_hash.setdefault(match.group("hash"), []).append(
+            (match.group("stem"), match.group("ext") or "", mtime, entry)
+        )
+
+    buckets: dict[tuple[str, str], list[tuple[float, str, list[Path]]]] = {}
+    for hash_id, items in by_hash.items():
+        bucket = _unit_bucket(items)
+        unit_mtime = max(mt for _, _, mt, _ in items)
+        paths = sorted((path for _, _, _, path in items), key=lambda p: p.name)
+        buckets.setdefault(bucket, []).append((unit_mtime, hash_id, paths))
+
+    keep_cap = max(keep_hashes, 1)
+    window_seconds = max(stale_days, 0.0) * 86400.0
+    kept_hashes: set[str] = set()
+    stale_hashes: set[str] = set()
+    removals: list[tuple[str, Path]] = []
+
+    for bucket in sorted(buckets):
+        ranked = sorted(buckets[bucket], key=lambda item: (item[0], item[1]), reverse=True)
+        newest_mtime = ranked[0][0]
+        for idx, (unit_mtime, hash_id, paths) in enumerate(ranked):
+            if idx == 0 or (idx < keep_cap and (newest_mtime - unit_mtime) <= window_seconds):
+                kept_hashes.add(hash_id)
+            else:
+                stale_hashes.add(hash_id)
+                for artifact in paths:
+                    removals.append(("stale cargo deps", artifact))
+
+    prunable_hashes = stale_hashes - kept_hashes
+    fp_dir = profile_dir / ".fingerprint"
+    if prunable_hashes and fp_dir.is_dir() and not is_link_or_junction(fp_dir):
+        for entry in sorted(fp_dir.iterdir()):
+            if is_link_or_junction(entry) or not entry.is_dir():
+                continue
+            match = CARGO_HASHED_DIR.fullmatch(entry.name)
+            if match and match.group("hash") in prunable_hashes:
+                removals.append(("stale cargo fingerprint", entry))
+
+    return removals
+
+
 def collect(
-    include_cargo: bool, root: Path = ROOT, cited: str | None = None
+    include_cargo: bool,
+    root: Path = ROOT,
+    cited: str | None = None,
+    stale_deps_days: float = DEFAULT_STALE_DEPS_DAYS,
+    keep_deps_hashes: int = DEFAULT_KEEP_DEPS_HASHES,
 ) -> tuple[list[tuple[str, Path]], list[Path]]:
     removals: list[tuple[str, Path]] = []
     cited_text = tracked_text(root) if cited is None else cited
     cited_fingerprints = set(re.findall(r"\b[0-9a-f]{64}\b", cited_text))
 
     target = root / "target"
+    target_packages = root / ".local" / "target-packages"
     if include_cargo:
-        for path in (target, root / ".local" / "target-packages"):
+        for path in (target, target_packages):
             if path.exists() and not is_link_or_junction(path):
                 removals.append(("cargo build cache", path))
-    elif target.is_dir() and not is_link_or_junction(target):
-        for path in sorted(target.glob("**/incremental")):
-            if path.is_dir() and not is_link_or_junction(path) and path.parent.name in ("debug", "release"):
-                removals.append(("incremental cache", path))
+    else:
+        for cargo_root in (target, target_packages):
+            for profile_dir in iter_cargo_profile_dirs(cargo_root):
+                inc_dir = profile_dir / "incremental"
+                if inc_dir.is_dir() and not is_link_or_junction(inc_dir):
+                    removals.append(("incremental cache", inc_dir))
+                removals.extend(
+                    collect_stale_cargo_deps(
+                        profile_dir,
+                        stale_days=stale_deps_days,
+                        keep_hashes=keep_deps_hashes,
+                    )
+                )
 
     dist = root / "dist"
     if dist.is_dir() and not is_link_or_junction(dist):
@@ -307,19 +459,38 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="delete (default: dry run)")
     parser.add_argument("--cargo", action="store_true", help="also remove target/ entirely")
+    parser.add_argument(
+        "--stale-deps-days",
+        type=_parse_non_negative_days,
+        default=DEFAULT_STALE_DEPS_DAYS,
+        help=(
+            f"keep up to {DEFAULT_KEEP_DEPS_HASHES} recent hashes per crate stem within this "
+            f"many days of each stem's newest build (default: {DEFAULT_STALE_DEPS_DAYS}; "
+            "newest hash is always kept)"
+        ),
+    )
     args = parser.parse_args(argv)
 
-    removals, review = collect(args.cargo)
+    removals, review = collect(args.cargo, stale_deps_days=args.stale_deps_days)
     total = 0
+    grouped: dict[tuple[str, Path], list[tuple[Path, int]]] = {}
+    action = "remove" if args.apply else "would remove"
     for reason, path in removals:
         size = size_of(path)
         total += size
-        print(
-            f"{'remove' if args.apply else 'would remove'}  {human(size):>10}  {reason}: "
-            f"{path.relative_to(ROOT).as_posix()}"
-        )
+        if reason in SUMMARY_REASONS:
+            grouped.setdefault((reason, path.parent), []).append((path, size))
+        else:
+            print(f"{action}  {human(size):>10}  {reason}: {path.relative_to(ROOT).as_posix()}")
         if args.apply:
             remove_path(path, ROOT)
+    for (reason, parent), entries in sorted(grouped.items(), key=lambda item: (item[0][1], item[0][0])):
+        group_size = sum(size for _, size in entries)
+        unit = "dirs" if reason == "stale cargo fingerprint" else "files"
+        print(
+            f"{action}  {human(group_size):>10}  {reason} ({len(entries)} {unit}): "
+            f"{parent.relative_to(ROOT).as_posix()}"
+        )
     verb = "freed" if args.apply else "would free"
     print(f"{verb} {human(total)} in {len(removals)} item(s)")
     if review:
