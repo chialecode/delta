@@ -1,17 +1,20 @@
-//! Self-contained Longbridge-style desktop UI components (`S-15`, `S-16`, `DESIGN.md`):
-//! - [`MetricCard`]: Overview and breakdown metric cards modeled after the `gpui-kit 0.9.0` story
-//!   card pattern (`M2-K01`, `M2-A-03`), never fabricating `0` when `primary_value` is `None`.
-//! - [`StatusBanner`] & [`WorkbenchSystemState`]: Honest status banners for all required `DESIGN.md`
-//!   system states with icon, reason message, and actionable next-step button.
+//! Self-contained DELTA desktop UI components (`S-15`, `S-16`, `DESIGN.md`):
+//! - Shared surface & control primitives: [`section_heading`], [`section_heading_with_subtitle`],
+//!   [`section_card`], [`status_pill`], [`filter_pill`], [`preset_chip`].
+//! - [`MetricCard`]: Overview and breakdown metric cards (`M2-K01`, `M2-A-03`), rendering tabular
+//!   monospace figures and never fabricating `0` when `primary_value` is `None`.
+//! - [`StatusBanner`] & [`WorkbenchSystemState`]: Honest soft-tinted status banners for all
+//!   required `DESIGN.md` system states with icon, reason message, and actionable next-step button.
 //! - [`KlineChartView`]: Custom GPUI K-line viewport slice renderer (`S-16`, `M2-W05`, `M2-K02`)
-//!   with header badges, tabular crosshair OHLCV + indicator readout, explicit `"GAP"` spacers for
-//!   missing sessions, clickable trade/note/plan markers (`M2-A-11`), volume sub-panel, and
-//!   MACD/RSI sub-panel.
+//!   with compact header badges, single-line tabular crosshair OHLCV + indicator readout, explicit
+//!   `"GAP"` spacers for missing sessions, clickable trade/note/plan markers (`M2-A-11`), volume
+//!   sub-panel, and MACD/RSI sub-panel.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::i18n::{ChangeDirection, I18nCatalog, Locale, MarketColorConvention};
+use crate::theme::Chrome;
 use delta_app::kline::{ChartMarkerLayout, KlineWindowSliceDto, MarkerKind};
 use delta_app::{to_canonical_text, QualityStatus};
 use gpui_kit::base::{ObservedElement, TestTextExt as _};
@@ -31,29 +34,188 @@ use gpui_kit::{
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-/// Shared section heading across workbench pages: dark vertical accent bar + semibold label (`UI-Q04`).
-pub(crate) fn section_heading(label: &'static str, cx: &App) -> impl IntoElement {
+/// Shared section heading across workbench pages: primary blue vertical accent bar + semibold label.
+pub fn section_heading(label: &'static str, cx: &App) -> impl IntoElement {
+    section_heading_with_subtitle(label, "", cx)
+}
+
+/// Shared section heading with an optional muted subtitle on the right.
+pub fn section_heading_with_subtitle(
+    label: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    let subtitle = subtitle.into();
     h_flex()
         .w_full()
-        .pt_2()
-        .pb_1()
+        .pt_1()
+        .pb_1p5()
         .gap_2()
         .items_center()
+        .justify_between()
+        .flex_wrap()
         .border_b_1()
-        .border_color(cx.theme().border)
+        .border_color(Chrome::border_subtle(cx))
         .child(
-            div()
-                .w(px(3.))
-                .h(px(13.))
-                .rounded(px(1.5))
-                .bg(cx.theme().foreground),
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(px(14.))
+                        .rounded(px(2.))
+                        .bg(cx.theme().primary),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child(label.into()),
+                ),
         )
+        .when(!subtitle.is_empty(), |row| {
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(Chrome::caption(cx))
+                    .child(subtitle),
+            )
+        })
+}
+
+/// Elevated surface card container (`bg(background)` + `1px` hairline border + `8px` radius).
+pub fn section_card(cx: &App) -> Div {
+    v_flex()
+        .w_full()
+        .p_4()
+        .gap_3()
+        .bg(cx.theme().background)
+        .border_1()
+        .border_color(cx.theme().border)
+        .rounded(cx.theme().radius_lg)
+}
+
+/// Compact soft-tinted pill badge for data quality, platform tags, and status cues.
+pub fn status_pill(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
+    h_flex()
+        .flex_none()
+        .items_center()
+        .px_2()
+        .py_0p5()
+        .rounded(px(999.))
+        .bg(bg)
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(label.into())
+}
+
+/// Compact interactive pill button with active blue highlight (ideal for period/scope/tab filters).
+pub fn filter_pill(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> ObservedStatefulDiv {
+    let label = label.into();
+    let (bg, border, fg) = if active {
+        (
+            Chrome::blue_soft(cx),
+            cx.theme().primary.opacity(0.5),
+            cx.theme().primary,
+        )
+    } else {
+        (
+            cx.theme().background,
+            cx.theme().border,
+            Chrome::text_secondary(cx),
+        )
+    };
+    let hover_bg = if active {
+        Chrome::blue_soft(cx)
+    } else {
+        Chrome::hover(cx)
+    };
+    h_flex()
+        .id(id.into())
+        .test_support()
+        .aria_label(label.clone())
+        .flex_none()
+        .items_center()
+        .px_2p5()
+        .py_1()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_xs()
+        .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |el| el.bg(hover_bg))
+        .child(div().child(label.clone()).test_text(label))
+}
+
+/// Two-line selectable choice chip for platform presets and visual settings cards.
+pub fn preset_chip(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> ObservedStatefulDiv {
+    let title = title.into();
+    let subtitle = subtitle.into();
+    let a11y = if subtitle.is_empty() {
+        title.clone()
+    } else {
+        SharedString::from(format!("{title} · {subtitle}"))
+    };
+    let (bg, border, title_fg) = if active {
+        (
+            Chrome::blue_soft(cx),
+            cx.theme().primary,
+            cx.theme().primary,
+        )
+    } else {
+        (
+            cx.theme().background,
+            cx.theme().border,
+            cx.theme().foreground,
+        )
+    };
+    let hover_border = cx.theme().primary.opacity(0.5);
+    v_flex()
+        .id(id.into())
+        .test_support()
+        .aria_label(a11y)
+        .px_3()
+        .py_2()
+        .gap_0p5()
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |el| el.border_color(hover_border))
         .child(
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(label),
+                .text_color(title_fg)
+                .child(title.clone())
+                .test_text(title),
         )
+        .when(!subtitle.is_empty(), |col| {
+            col.child(
+                div()
+                    .text_xs()
+                    .text_color(Chrome::caption(cx))
+                    .child(subtitle),
+            )
+        })
 }
 
 /// Type alias for an interactive `Div` registered with `gpui-kit` headless test observation.
@@ -163,7 +325,7 @@ impl MetricCard {
         }
     }
 
-    /// Renders a Longbridge-styled `Tag` pill for a [`QualityStatus`].
+    /// Renders a `Tag` pill for a [`QualityStatus`] (retained for compatibility).
     pub fn render_quality_tag(quality: QualityStatus, locale: Locale) -> Tag {
         let label = I18nCatalog::quality_label(locale, quality);
         let tag = match quality {
@@ -173,6 +335,18 @@ impl MetricCard {
             QualityStatus::Unavailable => Tag::danger(),
         };
         tag.small().child(label)
+    }
+
+    /// Renders a calm, soft-tinted semantic pill for a [`QualityStatus`] in Light & Dark modes.
+    pub fn render_quality_pill(quality: QualityStatus, locale: Locale, cx: &App) -> Div {
+        let label = I18nCatalog::quality_label(locale, quality);
+        let (fg, bg) = match quality {
+            QualityStatus::Exact => Chrome::badge_success(cx),
+            QualityStatus::CarriedForward => Chrome::badge_info(cx),
+            QualityStatus::Partial | QualityStatus::Warning => Chrome::badge_warning(cx),
+            QualityStatus::Unavailable => Chrome::badge_danger(cx),
+        };
+        status_pill(label, fg, bg)
     }
 
     /// Renders this card as a stateful GPUI `Div` with `.id(self.id.clone()).test_support()` (`M2-K01`, `M2-A-03`).
@@ -197,37 +371,45 @@ impl MetricCard {
         };
 
         let drilldown_id = SharedString::from(format!("{}-drilldown", self.id));
+        let hover_border = cx.theme().primary.opacity(0.45);
+        let has_drilldown = self.drilldown_target.is_some();
 
         v_flex()
             .id(self.id.clone())
             .test_support()
             .aria_label(a11y_summary)
             .flex_1()
-            .min_w(gpui_kit::px(190.))
+            .min_w(gpui_kit::px(200.))
             .border_1()
             .border_color(cx.theme().border)
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().background)
             .px_4()
             .py_3()
-            .gap_1()
-            .cursor_pointer()
-            .hover(|card| card.border_color(cx.theme().muted_foreground.opacity(0.4)))
+            .gap_1p5()
+            .when(has_drilldown, |card| {
+                card.cursor_pointer()
+                    .hover(move |card| card.border_color(hover_border))
+            })
             .child(
-                // Header row: muted title on the left, quality pill on the right.
+                // Header row: muted title on the left, subtle tinted quality pill on the right.
                 h_flex()
+                    .w_full()
                     .justify_between()
+                    .items_center()
                     .gap_2()
                     .child(
                         div()
                             .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(Chrome::text_secondary(cx))
                             .child(self.title.clone())
                             .test_text(self.title.clone()),
                     )
                     .child(
                         div()
-                            .child(Self::render_quality_tag(self.quality, Locale::ZhCn))
+                            .flex_none()
+                            .child(Self::render_quality_pill(self.quality, Locale::ZhCn, cx))
                             .test_text(quality_label),
                     ),
             )
@@ -238,7 +420,8 @@ impl MetricCard {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xl()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(px(20.))
                             .font_semibold()
                             .text_color(value_fg)
                             .child(display_line.clone())
@@ -249,29 +432,30 @@ impl MetricCard {
                         row.child(div().size_0().test_text(value_text))
                     }),
             )
+            .when(!self.note.is_empty(), |card| {
+                card.child(
+                    div()
+                        .w_full()
+                        .text_xs()
+                        .text_color(Chrome::caption(cx))
+                        .child(self.note.clone())
+                        .test_text(self.note.clone()),
+                )
+            })
             .child(
-                // Footer row: period, note and optional drilldown hint
+                // Footer row: period metadata and optional drilldown action without mid-word clipping.
                 h_flex()
+                    .w_full()
                     .justify_between()
+                    .items_center()
+                    .flex_wrap()
                     .gap_2()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(Chrome::caption(cx))
                     .child(
-                        h_flex()
-                            .gap_1()
-                            .min_w(gpui_kit::px(0.))
-                            .child(
-                                div()
-                                    .child(self.period_label.clone())
-                                    .test_text(self.period_label.clone()),
-                            )
-                            .when(!self.note.is_empty(), |row| row.child("·"))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .child(self.note.clone())
-                                    .test_text(self.note.clone()),
-                            ),
+                        div()
+                            .child(self.period_label.clone())
+                            .test_text(self.period_label.clone()),
                     )
                     .when_some(self.drilldown_target.clone(), |row, target| {
                         let hint_label = SharedString::from(format!(
@@ -285,7 +469,9 @@ impl MetricCard {
                                 .test_support()
                                 .aria_label(hint_label.clone())
                                 .flex_none()
+                                .items_center()
                                 .gap_0p5()
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(cx.theme().link)
                                 .child(I18nCatalog::tr("card.drilldown_flows"))
                                 .child(Icon::new(IconName::ChevronRight).xsmall())
@@ -483,10 +669,10 @@ impl StatusBanner {
     }
 
     fn icon_and_colors(&self, cx: &App) -> (IconName, Hsla, Hsla, Hsla) {
-        let t = cx.theme();
         match &self.state {
             WorkbenchSystemState::EmptyLibrary | WorkbenchSystemState::Syncing { .. } => {
-                (IconName::Info, t.info, t.background, t.info)
+                let (fg, bg) = Chrome::badge_info(cx);
+                (IconName::Info, fg, bg, fg.opacity(0.35))
             }
             WorkbenchSystemState::PartialValuation { .. }
             | WorkbenchSystemState::Offline { .. }
@@ -494,12 +680,14 @@ impl StatusBanner {
             | WorkbenchSystemState::StaleReport { .. }
             | WorkbenchSystemState::LayoutFallback { .. }
             | WorkbenchSystemState::ModelUnavailable { .. } => {
-                (IconName::TriangleAlert, t.warning, t.background, t.warning)
+                let (fg, bg) = Chrome::badge_warning(cx);
+                (IconName::TriangleAlert, fg, bg, fg.opacity(0.35))
             }
             WorkbenchSystemState::RateLimitedOrAuthFailed { .. }
             | WorkbenchSystemState::SaveFailed { .. }
             | WorkbenchSystemState::RestoreFailed { .. } => {
-                (IconName::CircleX, t.danger, t.background, t.danger)
+                let (fg, bg) = Chrome::badge_danger(cx);
+                (IconName::CircleX, fg, bg, fg.opacity(0.35))
             }
         }
     }
@@ -784,6 +972,71 @@ impl KlineChartView {
         parts.join("  ")
     }
 
+    /// Compact single-line OHLCV + indicator bar for the visual canvas header so warm-up periods
+    /// never wrap into a multi-line wall that pushes candlesticks off-screen.
+    pub fn compact_crosshair_readout_text(&self) -> String {
+        let Some(local_idx) = self.active_local_bar_index() else {
+            return "OHLCV: —".to_string();
+        };
+        let bar = &self.slice.bars[local_idx];
+        let global_idx = self.slice.visible_start_index + local_idx;
+        let label = self
+            .masked_bar_labels
+            .as_ref()
+            .and_then(|labels| {
+                labels.get(global_idx).cloned().or_else(|| {
+                    (labels.len() == self.slice.bars.len())
+                        .then(|| labels.get(local_idx).cloned())
+                        .flatten()
+                })
+            })
+            .unwrap_or_else(|| {
+                if self.masked_display_symbol.is_some() {
+                    delta_app::bar_label_for_one_based(global_idx + 1)
+                } else {
+                    bar.session_date.to_string()
+                }
+            });
+        let mut parts = vec![format!(
+            "{label}  开 {}  高 {}  低 {}  收 {}  量 {}",
+            to_canonical_text(bar.open),
+            to_canonical_text(bar.high),
+            to_canonical_text(bar.low),
+            to_canonical_text(bar.close),
+            to_canonical_text(bar.volume),
+        )];
+        let mut has_warmup = false;
+        for (period, series) in &self.slice.sma_series {
+            match series.get(local_idx).and_then(|pt| pt.value) {
+                Some(v) => parts.push(format!("MA{period} {v:.2}")),
+                None => has_warmup = true,
+            }
+        }
+        for (period, series) in &self.slice.ema_series {
+            match series.get(local_idx).and_then(|pt| pt.value) {
+                Some(v) => parts.push(format!("EMA{period} {v:.2}")),
+                None => has_warmup = true,
+            }
+        }
+        if let Some(macd_pt) = self.slice.macd_series.get(local_idx) {
+            if let (Some(d), Some(s), Some(h)) = (macd_pt.macd, macd_pt.signal, macd_pt.histogram) {
+                parts.push(format!("MACD {d:.2}/{s:.2}/{h:.2}"));
+            } else {
+                has_warmup = true;
+            }
+        }
+        if let Some(rsi_pt) = self.slice.rsi_series.get(local_idx) {
+            match rsi_pt.value {
+                Some(v) => parts.push(format!("RSI {v:.1}")),
+                None => has_warmup = true,
+            }
+        }
+        if has_warmup {
+            parts.push("部分指标预热中 (—)".to_string());
+        }
+        parts.join("  ·  ")
+    }
+
     fn marker_prefix_and_color(&self, kind: MarkerKind, cx: &App) -> (&'static str, Hsla, Hsla) {
         match kind {
             MarkerKind::BuyFill => {
@@ -854,7 +1107,12 @@ impl KlineChartView {
         let timeframe_text = SharedString::from(format!("周期: {}", self.slice.timeframe));
         let adj_text = SharedString::from(self.adjustment_badge_text());
         let tz_text = SharedString::from(format!("时区: {}", self.slice.timezone_label));
-        let readout_text = SharedString::from(self.crosshair_readout_text());
+        let full_readout_text = SharedString::from(self.crosshair_readout_text());
+        let compact_readout_text = SharedString::from(self.compact_crosshair_readout_text());
+        let (neutral_fg, neutral_bg) = Chrome::badge_neutral(cx);
+        let (info_fg, info_bg) = Chrome::badge_info(cx);
+        let (warn_fg, warn_bg) = Chrome::badge_warning(cx);
+        let (danger_fg, danger_bg) = Chrome::badge_danger(cx);
 
         // Build clickable marker badges
         let marker_elements: Vec<AnyElement> = self
@@ -870,60 +1128,60 @@ impl KlineChartView {
             .aria_label(venue_pair_text.clone())
             .w_full()
             .bg(cx.theme().background)
-            .gap_2()
+            .gap_1p5()
             .child(
-                // Top chart header bar: venue vs pair, timeframe, adjustment, timezone, and warning badges
+                // Compact top chart header bar: venue vs pair, timeframe, adjustment, timezone, warnings
                 h_flex()
+                    .w_full()
                     .flex_wrap()
                     .justify_between()
-                    .gap_2()
+                    .items_center()
+                    .gap_1p5()
                     .child(
                         h_flex()
                             .flex_wrap()
-                            .gap_1p5()
+                            .items_center()
+                            .gap_1()
                             .child(
                                 div()
-                                    .child(
-                                        Tag::secondary()
-                                            .small()
-                                            .outline()
-                                            .child(venue_pair_text.clone()),
-                                    )
+                                    .child(status_pill(
+                                        venue_pair_text.clone(),
+                                        neutral_fg,
+                                        neutral_bg,
+                                    ))
                                     .test_text(venue_pair_text),
                             )
                             .child(
                                 div()
-                                    .child(
-                                        Tag::secondary()
-                                            .small()
-                                            .outline()
-                                            .child(timeframe_text.clone()),
-                                    )
+                                    .child(status_pill(
+                                        timeframe_text.clone(),
+                                        neutral_fg,
+                                        neutral_bg,
+                                    ))
                                     .test_text(timeframe_text),
                             )
                             .child(
                                 div()
-                                    .child(Tag::info().small().outline().child(adj_text.clone()))
+                                    .child(status_pill(adj_text.clone(), info_fg, info_bg))
                                     .test_text(adj_text),
                             )
                             .child(
                                 div()
-                                    .child(
-                                        Tag::secondary().small().outline().child(tz_text.clone()),
-                                    )
+                                    .child(status_pill(tz_text.clone(), neutral_fg, neutral_bg))
                                     .test_text(tz_text),
                             ),
                     )
                     .child(
                         h_flex()
                             .flex_wrap()
-                            .gap_1p5()
+                            .items_center()
+                            .gap_1()
                             .when(self.slice.has_incomplete_tail, |row| {
                                 let label =
                                     SharedString::from(I18nCatalog::tr("kline.incomplete_tail"));
                                 row.child(
                                     div()
-                                        .child(Tag::warning().small().child(label.clone()))
+                                        .child(status_pill(label.clone(), warn_fg, warn_bg))
                                         .test_text(label),
                                 )
                             })
@@ -931,7 +1189,7 @@ impl KlineChartView {
                                 let label = SharedString::from(I18nCatalog::tr("kline.stale"));
                                 row.child(
                                     div()
-                                        .child(Tag::danger().small().child(label.clone()))
+                                        .child(status_pill(label.clone(), danger_fg, danger_bg))
                                         .test_text(label),
                                 )
                             })
@@ -942,7 +1200,7 @@ impl KlineChartView {
                                 ));
                                 row.child(
                                     div()
-                                        .child(Tag::warning().small().child(label.clone()))
+                                        .child(status_pill(label.clone(), warn_fg, warn_bg))
                                         .test_text(label),
                                 )
                             })
@@ -955,25 +1213,29 @@ impl KlineChartView {
                                 ));
                                 row.child(
                                     div()
-                                        .child(Tag::warning().small().child(label.clone()))
+                                        .child(status_pill(label.clone(), warn_fg, warn_bg))
                                         .test_text(label),
                                 )
                             }),
                     ),
             )
             .child(
-                // Crosshair OHLCV + SMA/EMA/MACD/RSI readout bar in tabular monospace numerals
+                // Compact single-line tabular monospace OHLCV + indicator readout bar
                 div()
                     .w_full()
-                    .px_2()
+                    .min_w(px(0.))
+                    .truncate()
+                    .px_2p5()
                     .py_1()
                     .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted)
+                    .bg(Chrome::canvas(cx))
+                    .border_1()
+                    .border_color(Chrome::border_subtle(cx))
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
                     .text_color(cx.theme().foreground)
-                    .child(readout_text.clone())
-                    .test_text(readout_text),
+                    .child(compact_readout_text)
+                    .test_text(full_readout_text),
             )
             .child(
                 // Main candlestick + explicit GAP columns area

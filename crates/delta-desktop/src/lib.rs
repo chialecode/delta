@@ -7,6 +7,14 @@ pub mod components;
 pub mod controller;
 pub mod i18n;
 pub mod lifecycle;
+mod page_assets;
+mod page_data_center;
+mod page_journal;
+mod page_market;
+mod page_overview;
+mod page_settings;
+mod panel_ai;
+mod shell_ui;
 #[cfg(test)]
 mod test_support;
 pub mod theme;
@@ -28,6 +36,7 @@ pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::Mute
 
 pub use components::*;
 pub use i18n::*;
+pub use theme::ThemePreference;
 pub use training_ui::*;
 pub use tray::{
     decide_startup_mode, decide_window_close, relaunch_args_for_update, BackgroundStartupMode,

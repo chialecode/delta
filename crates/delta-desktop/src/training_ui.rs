@@ -1705,7 +1705,7 @@ impl CenterWorkspacePanel {
             .child(
                 div()
                     .text_xs()
-                    .text_color(Chrome::caption())
+                    .text_color(Chrome::caption(cx))
                     .child("快捷键：下一根 N / → ｜ 播放/暂停 空格 ｜ 射线 Q ｜ 水平线 W ｜ 线段 E ｜ 删除画线 Delete ｜ 撤销 Ctrl+Z ｜ 保存暂停 P ｜ 委托数量 O ｜ 记录想法 J ｜ 取消/清光标 Esc ｜ 提交委托 Ctrl+Enter（快捷买卖只响应鼠标点击）"),
             )
             .into_any_element()
@@ -1874,7 +1874,7 @@ impl CenterWorkspacePanel {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(Chrome::caption())
+                            .text_color(Chrome::caption(cx))
                             .child("请先在「数据中心」同步美股/ETF 或加密现货日线行情，再点击右上角「新建模拟训练」开始逐根回放练习。"),
                     )
                     .into_any_element()
@@ -2090,7 +2090,7 @@ impl CenterWorkspacePanel {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(Chrome::caption())
+                                    .text_color(Chrome::caption(cx))
                                     .child("市场类别："),
                             )
                             .children(
@@ -2933,7 +2933,7 @@ impl CenterWorkspacePanel {
             } else {
                 div()
                     .text_xs()
-                    .text_color(Chrome::caption())
+                    .text_color(Chrome::caption(cx))
                     .child("当前无模拟持仓")
                     .into_any_element()
             })
@@ -3020,7 +3020,7 @@ impl CenterWorkspacePanel {
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_xs()
-                            .text_color(Chrome::caption())
+                            .text_color(Chrome::caption(cx))
                             .child(fill_line.clone())
                             .test_text(fill_line)
                     }))
@@ -3795,7 +3795,7 @@ impl CenterWorkspacePanel {
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_xs()
-                            .text_color(Chrome::caption())
+                            .text_color(Chrome::caption(cx))
                             .child(format!("同区间买入持有基准：{bench_str}")),
                     )
                     .when(!rep.closed_trade_groups.is_empty(), |col| {
@@ -3865,7 +3865,7 @@ impl CenterWorkspacePanel {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(Chrome::caption())
+                            .text_color(Chrome::caption(cx))
                             .child(format!(
                                 "{} · {} · {}",
                                 rep.limitations.bar_path_assumption,
@@ -3926,7 +3926,7 @@ impl CenterWorkspacePanel {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(Chrome::caption())
+                                    .text_color(Chrome::caption(cx))
                                     .child("自主决策评分 (1–5)："),
                             )
                             .children((1_u8..=5_u8).map(|score| {
@@ -3949,7 +3949,7 @@ impl CenterWorkspacePanel {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(Chrome::caption())
+                                    .text_color(Chrome::caption(cx))
                                     .child("计划纪律评分："),
                             )
                             .children((1_u8..=5_u8).map(|score| {
@@ -4096,7 +4096,7 @@ impl CenterWorkspacePanel {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(Chrome::caption())
+                                    .text_color(Chrome::caption(cx))
                                     .child("隐藏模式保护生效中：点击下方「揭示」按钮前，界面不展示真实标的名称、真实日期及训练结束后的后续行情。"),
                             )
                             .child(
@@ -4244,7 +4244,7 @@ impl CenterWorkspacePanel {
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(Chrome::caption())
+                                                .text_color(Chrome::caption(cx))
                                                 .child(format!("模型：{}", ai_rep.model_id)),
                                         ),
                                 )
@@ -4258,7 +4258,7 @@ impl CenterWorkspacePanel {
                                     box_col.children(ai_rep.limitations.iter().map(|lim| {
                                         div()
                                             .text_xs()
-                                            .text_color(Chrome::caption())
+                                            .text_color(Chrome::caption(cx))
                                             .child(format!("局限说明：{lim}"))
                                     }))
                                 })

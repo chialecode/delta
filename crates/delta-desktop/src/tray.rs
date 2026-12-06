@@ -24,6 +24,8 @@ pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY: u32 = 19;
 /// `FALSE` (`0`) keeps the native caption bar light to match DELTA's `ThemeMode::Light` workbench.
 pub(crate) const DWM_LIGHT_CAPTION_VALUE: i32 = 0;
+/// `TRUE` (`1`) switches the native caption bar to dark to match DELTA's `ThemeMode::Dark` workbench.
+pub(crate) const DWM_DARK_CAPTION_VALUE: i32 = 1;
 
 /// Action performed when the user clicks the main window close button (`X` / `Alt+F4`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -163,6 +165,7 @@ static USER_QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static MAIN_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
 static LAST_OS_APPEARANCE: AtomicU8 = AtomicU8::new(0);
+static DESIRED_DARK_FRAME: AtomicBool = AtomicBool::new(false);
 
 static TRAY_RECEIVER: Mutex<Option<mpsc::Receiver<TrayCommand>>> = Mutex::new(None);
 static TRAY_TOOLTIP: Mutex<String> = Mutex::new(String::new());
@@ -266,8 +269,8 @@ pub(crate) fn start_interactive_tray(display_name: &str) -> InteractiveTrayGuard
     InteractiveTrayGuard
 }
 
-/// Record the GPUI main window HWND, enforce a light native DWM caption frame, and set initial
-/// visibility right after `cx.open_window`.
+/// Record the GPUI main window HWND, sync the native DWM caption frame to DELTA's active theme,
+/// and set initial visibility right after `cx.open_window`.
 pub(crate) fn register_main_window(initially_shown: bool) {
     EVER_SHOWN.store(initially_shown, Ordering::SeqCst);
     HIDDEN_IN_TRAY.store(!initially_shown, Ordering::SeqCst);
@@ -277,13 +280,25 @@ pub(crate) fn register_main_window(initially_shown: bool) {
         let hwnd = win32::find_main_gpui_hwnd(TRAY_WINDOW_HWND.load(Ordering::SeqCst));
         if hwnd != 0 {
             MAIN_WINDOW_HWND.store(hwnd, Ordering::SeqCst);
-            let _ = win32::enforce_light_window_frame(hwnd);
+            let _ = win32::sync_window_frame_theme(hwnd, DESIRED_DARK_FRAME.load(Ordering::SeqCst));
         }
     }
 }
 
-/// Keep the native Windows caption bar light when the OS theme switches at runtime (GPUI's
-/// `ImmersiveColorSet` handler re-applies the OS appearance onto the HWND).
+/// Update the native Windows caption bar to match DELTA's selected Light/Dark theme mode.
+pub(crate) fn sync_window_frame_theme(is_dark: bool) {
+    DESIRED_DARK_FRAME.store(is_dark, Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        let hwnd = resolve_main_hwnd();
+        if hwnd != 0 {
+            let _ = win32::sync_window_frame_theme(hwnd, is_dark);
+        }
+    }
+}
+
+/// Keep the native Windows caption bar aligned with DELTA's theme when the OS theme switches at
+/// runtime (GPUI's `ImmersiveColorSet` handler re-applies the OS appearance onto the HWND).
 pub(crate) fn sync_window_frame_for_appearance(appearance: gpui_kit::WindowAppearance) {
     let encoded = match appearance {
         gpui_kit::WindowAppearance::Light | gpui_kit::WindowAppearance::VibrantLight => 1u8,
@@ -296,7 +311,7 @@ pub(crate) fn sync_window_frame_for_appearance(appearance: gpui_kit::WindowAppea
     {
         let hwnd = resolve_main_hwnd();
         if hwnd != 0 {
-            let _ = win32::enforce_light_window_frame(hwnd);
+            let _ = win32::sync_window_frame_theme(hwnd, DESIRED_DARK_FRAME.load(Ordering::SeqCst));
         }
     }
 }
@@ -343,7 +358,7 @@ pub(crate) fn restore_main_window(window: &mut gpui_kit::Window) {
     {
         let hwnd = resolve_main_hwnd();
         if hwnd != 0 {
-            let _ = win32::enforce_light_window_frame(hwnd);
+            let _ = win32::sync_window_frame_theme(hwnd, DESIRED_DARK_FRAME.load(Ordering::SeqCst));
         }
     }
     window.refresh();
@@ -770,16 +785,20 @@ mod win32 {
         })
     }
 
-    /// Force `DWMWA_USE_IMMERSIVE_DARK_MODE = 0` on `hwnd` so the native Win11 caption bar stays
-    /// light above DELTA's light-only (`ThemeMode::Light`) workbench even on a dark OS.
-    pub(super) fn enforce_light_window_frame(hwnd: isize) -> bool {
+    /// Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (`0` = Light, `1` = Dark) on `hwnd` so the native
+    /// Win11 caption bar always matches DELTA's active theme mode.
+    pub(super) fn sync_window_frame_theme(hwnd: isize, is_dark: bool) -> bool {
         if !is_window(hwnd) {
             return false;
         }
         let Some(set_attr) = resolve_dwm_set_window_attribute() else {
             return false;
         };
-        let value: i32 = super::DWM_LIGHT_CAPTION_VALUE;
+        let value: i32 = if is_dark {
+            super::DWM_DARK_CAPTION_VALUE
+        } else {
+            super::DWM_LIGHT_CAPTION_VALUE
+        };
         let size = std::mem::size_of::<i32>() as u32;
         unsafe {
             let hr = set_attr(
@@ -798,6 +817,12 @@ mod win32 {
                 size,
             ) >= 0
         }
+    }
+
+    /// Force `DWMWA_USE_IMMERSIVE_DARK_MODE = 0` on `hwnd` (retained for Light frame contract).
+    #[cfg(test)]
+    pub(super) fn enforce_light_window_frame(hwnd: isize) -> bool {
+        sync_window_frame_theme(hwnd, false)
     }
 
     pub(super) fn find_main_gpui_hwnd(exclude_hwnd: isize) -> isize {
@@ -994,10 +1019,12 @@ mod tests {
     fn dwm_light_frame_contract_and_dynamic_loader_guard_invalid_hwnd() {
         assert_eq!(DWMWA_USE_IMMERSIVE_DARK_MODE, 20);
         assert_eq!(DWM_LIGHT_CAPTION_VALUE, 0);
+        assert_eq!(DWM_DARK_CAPTION_VALUE, 1);
         #[cfg(windows)]
         {
             assert!(win32::resolve_dwm_set_window_attribute().is_some());
             assert!(!win32::enforce_light_window_frame(0));
+            assert!(!win32::sync_window_frame_theme(0, true));
         }
     }
 }

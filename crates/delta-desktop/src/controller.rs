@@ -244,6 +244,40 @@ impl WorkbenchController {
         self.dispatch(UiAction::SaveLayout, window, cx);
     }
 
+    /// Switch Light/Dark theme mode immediately, sync Win32 caption chrome, and persist to `layout.json`.
+    pub fn set_theme_mode(
+        &mut self,
+        mode: crate::theme::ThemePreference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::lock_or_recover(&self.state).layout.theme_mode = mode;
+        crate::theme::apply_delta_theme_mode(mode, cx);
+        cx.emit(WorkbenchUpdated);
+        self.dispatch(UiAction::SaveLayout, window, cx);
+    }
+
+    /// Toggle between Light and Dark theme modes and persist to `layout.json`.
+    pub fn toggle_theme_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = crate::lock_or_recover(&self.state)
+            .layout
+            .theme_mode
+            .toggle();
+        self.set_theme_mode(next, window, cx);
+    }
+
+    /// Switch the active Settings sidebar category and persist to `layout.json`.
+    pub fn set_settings_tab(
+        &mut self,
+        tab: crate::workbench::SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::lock_or_recover(&self.state).layout.settings_tab = tab;
+        cx.emit(WorkbenchUpdated);
+        self.dispatch(UiAction::SaveLayout, window, cx);
+    }
+
     pub fn change_scope(
         &mut self,
         scope: AnalysisScope,
@@ -1110,7 +1144,9 @@ fn preserve_layout_edits(
         locale,
         report_currency,
         display_timezone,
-        close_action
+        close_action,
+        theme_mode,
+        settings_tab
     );
 }
 

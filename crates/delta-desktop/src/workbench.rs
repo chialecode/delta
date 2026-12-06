@@ -1,9 +1,10 @@
-//! Longbridge-styled GPUI desktop workbench (`S-15`, `M2-W03`..`M2-W07`, `M2-K01`, `M2-K02`, `M2-K06`).
+//! DELTA GPUI desktop workbench (`S-15`, `M2-W03`..`M2-W07`, `M2-K01`, `M2-K02`, `M2-K06`).
 //!
 //! Built on `gpui-kit =0.9.0`:
-//! - `DockSkin::new().dock_area("delta-workbench-dock", ...)` + `DockLayout` + `DockPosition` + `Panel`
+//! - `DockSkin::dock_area("delta-workbench-dock", ...)` + `DockLayout` + `DockPlacement` + `Panel`
 //! - `DataTable` + `TableDelegate` for 100,000-row virtual scrolling (`TransactionsTableDelegate`)
-//! - Self-contained `MetricCard`, `StatusBanner`, and `KlineChartView` (`crate::components`)
+//! - Modular page renderers (`shell_ui`, `panel_ai`, `page_overview`, `page_data_center`,
+//!   `page_assets`, `page_market`, `page_journal`, `page_settings`, `training_ui`)
 //! - Strictly depends only on `delta-app` and `gpui-kit` (`S-12`).
 
 use std::collections::BTreeMap;
@@ -20,30 +21,27 @@ use chrono::{NaiveDate, Utc};
 use delta_app::{
     apply_process_quiet_guards, resolve_app_paths, run_quiet_command, sanitize_terminal_output,
     seed_ac02_fixture_in_service, to_canonical_text, AccountRecord, AdjustmentKind, AgentRuntime,
-    AiReportVerificationStatus, AiReviewReport, AnalysisScope, AppHost, AppService, BuildChannel,
-    ChartContextDto, CommitImportReceipt, DataQualitySummaryDto, ErrorEnvelope, HoldingsAndLotsDto,
-    ImportPreview, InstallIdentity, InstrumentSearchHit, JobId, JobSnapshot, JobState,
-    KlineViewport, KlineWindowSliceDto, ManualValuation, MarkerKind, ModelConnection, NoteDto,
-    NoteEditorSession, NoteTemplateKind, OverviewMetricsDto, PeriodBreakdownReport,
-    PortfolioRecord, PreSendScopeSummary, QualityStatus, QuietJobObject, ReconciliationIssueRecord,
-    ResultEnvelope, ScopeTarget, StatementPreset, TransactionFilterDto, TransactionRowDto,
-    WatchlistGroupDto,
+    AiReviewReport, AnalysisScope, AppHost, AppService, BuildChannel, ChartContextDto,
+    CommitImportReceipt, DataQualitySummaryDto, ErrorEnvelope, HoldingsAndLotsDto, ImportPreview,
+    InstallIdentity, InstrumentSearchHit, JobId, JobSnapshot, JobState, KlineViewport,
+    KlineWindowSliceDto, ManualValuation, MarkerKind, ModelConnection, NoteDto, NoteEditorSession,
+    NoteTemplateKind, OverviewMetricsDto, PeriodBreakdownReport, PortfolioRecord,
+    PreSendScopeSummary, QualityStatus, QuietJobObject, ReconciliationIssueRecord, ResultEnvelope,
+    ScopeTarget, StatementPreset, TransactionFilterDto, TransactionRowDto, WatchlistGroupDto,
 };
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::{
-    button::{Button, ButtonVariants as _},
     dock::{
         BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelEvent, PanelStyle,
     },
     h_flex,
-    input::{InputEvent, Textarea, TextareaState},
-    table::{Column, DataTable, TableDelegate, TableEvent, TableState},
-    v_flex, ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    StyledExt as _,
+    input::{InputEvent, TextareaState},
+    table::{Column, TableDelegate, TableEvent, TableState},
+    v_flex, ActiveTheme as _, IconName,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, rgb, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    px, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
     WindowOptions,
@@ -52,15 +50,14 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::components::{
-    section_heading, KlineChartView, MetricCard, StatusBanner, WorkbenchSystemState,
-};
-use crate::controller::{AiRunTarget, UiAction, WorkbenchController, WorkbenchUpdated};
-use crate::i18n::{
-    is_in_scope_nav_key, I18nCatalog, Locale, MarketColorConvention, PRIMARY_NAV_KEYS,
-};
-use crate::theme::{self, Chrome};
+use crate::components::{StatusBanner, WorkbenchSystemState};
+use crate::controller::{UiAction, WorkbenchController, WorkbenchUpdated};
+use crate::i18n::{is_in_scope_nav_key, I18nCatalog, Locale, MarketColorConvention};
+use crate::theme::{Chrome, ThemePreference};
 use crate::ui_forms::{FormFields, CENTER_FIELDS};
+
+pub use crate::panel_ai::RightAiReviewPanel;
+pub use crate::shell_ui::BottomTaskStatusPanel;
 
 pub(crate) static RENDERED_TABLE_CELLS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -70,6 +67,63 @@ pub(crate) static RENDERED_TABLE_CELLS: std::sync::atomic::AtomicUsize =
 // ============================================================================
 
 pub const LAYOUT_SCHEMA_VERSION: u32 = 1;
+
+/// Left-sidebar category selection inside `nav.settings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsTab {
+    #[default]
+    Appearance,
+    Preferences,
+    AiModel,
+    WindowAndTray,
+    DataAndBackup,
+    AboutAndUpdates,
+}
+
+impl SettingsTab {
+    pub const ALL: &'static [Self] = &[
+        Self::Appearance,
+        Self::Preferences,
+        Self::AiModel,
+        Self::WindowAndTray,
+        Self::DataAndBackup,
+        Self::AboutAndUpdates,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Preferences => "preferences",
+            Self::AiModel => "ai_model",
+            Self::WindowAndTray => "window_and_tray",
+            Self::DataAndBackup => "data_and_backup",
+            Self::AboutAndUpdates => "about_and_updates",
+        }
+    }
+
+    pub fn label_key(&self) -> &'static str {
+        match self {
+            Self::Appearance => "settings.tab.appearance",
+            Self::Preferences => "settings.tab.preferences",
+            Self::AiModel => "settings.tab.ai_model",
+            Self::WindowAndTray => "settings.tab.window_tray",
+            Self::DataAndBackup => "settings.tab.data_backup",
+            Self::AboutAndUpdates => "settings.tab.about_updates",
+        }
+    }
+
+    pub fn icon(&self) -> IconName {
+        match self {
+            Self::Appearance => IconName::Palette,
+            Self::Preferences => IconName::Globe,
+            Self::AiModel => IconName::Bot,
+            Self::WindowAndTray => IconName::PanelBottom,
+            Self::DataAndBackup => IconName::HardDrive,
+            Self::AboutAndUpdates => IconName::Info,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkbenchLayoutConfig {
@@ -83,6 +137,10 @@ pub struct WorkbenchLayoutConfig {
     pub display_timezone: String,
     #[serde(default)]
     pub close_action: crate::tray::CloseAction,
+    #[serde(default)]
+    pub theme_mode: ThemePreference,
+    #[serde(default)]
+    pub settings_tab: SettingsTab,
 }
 
 impl Default for WorkbenchLayoutConfig {
@@ -97,6 +155,8 @@ impl Default for WorkbenchLayoutConfig {
             report_currency: "USD".to_string(),
             display_timezone: "UTC".to_string(),
             close_action: crate::tray::CloseAction::default(),
+            theme_mode: ThemePreference::default(),
+            settings_tab: SettingsTab::default(),
         }
     }
 }
@@ -969,7 +1029,7 @@ impl WorkbenchSharedState {
 // ============================================================================
 
 pub struct CenterWorkspacePanel {
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     pub(crate) training_workspace_focus: FocusHandle,
     pub(crate) training_ticket_focus: FocusHandle,
     pub(crate) state: Arc<Mutex<WorkbenchSharedState>>,
@@ -981,10 +1041,10 @@ pub struct CenterWorkspacePanel {
     pub(crate) applied_model_settings: Option<ModelConnection>,
     pub(crate) draft_model_connection_id: String,
     _subscriptions: Vec<Subscription>,
-    flows_table: Entity<TableState<TransactionsTableDelegate>>,
+    pub(crate) flows_table: Entity<TableState<TransactionsTableDelegate>>,
     last_flows_arc: Option<Arc<ResultEnvelope<Vec<TransactionRowDto>>>>,
-    plot_bounds: crate::chart_canvas::PlotBounds,
-    chart_drag: Option<(gpui_kit::Point<gpui_kit::Pixels>, KlineViewport)>,
+    pub(crate) plot_bounds: crate::chart_canvas::PlotBounds,
+    pub(crate) chart_drag: Option<(gpui_kit::Point<gpui_kit::Pixels>, KlineViewport)>,
     pub(crate) training_plot_bounds: crate::chart_canvas::PlotBounds,
     pub(crate) training_chart_drag: Option<(gpui_kit::Point<gpui_kit::Pixels>, KlineViewport)>,
     /// Playback / data-preparation ticker (`S-54`); exits by itself when idle.
@@ -1120,58 +1180,6 @@ impl CenterWorkspacePanel {
     pub fn training_ticket_focus(&self) -> &FocusHandle {
         &self.training_ticket_focus
     }
-
-    fn chart_pointer(
-        &mut self,
-        position: gpui_kit::Point<gpui_kit::Pixels>,
-        click: bool,
-        window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(bounds) = *crate::lock_or_recover(&self.plot_bounds) else {
-            return;
-        };
-        let Some((x, y)) = crate::chart_canvas::pointer_ratio(position, bounds) else {
-            return;
-        };
-        let mut state = crate::lock_or_recover(&self.state);
-        let (index, price) = state
-            .kline_slice
-            .as_deref()
-            .and_then(|slice| crate::chart_canvas::pointer_bar_price(position, bounds, slice))
-            .map(|(i, p)| (Some(i), Some(p)))
-            .unwrap_or((None, None));
-        if index != state.kline_viewport.crosshair_index
-            || price != state.kline_viewport.crosshair_price
-        {
-            state.kline_viewport.move_crosshair(index, price);
-            cx.notify();
-        }
-        let target = click
-            .then(|| {
-                state.kline_slice.as_ref().and_then(|slice| {
-                    slice
-                        .markers
-                        .iter()
-                        .filter_map(|marker| {
-                            let dx = (marker.x_ratio - x) * f32::from(bounds.size.width);
-                            let dy = (marker.y_ratio - y) * f32::from(bounds.size.height);
-                            let distance = dx.hypot(dy);
-                            (distance <= 9.).then_some((distance, marker.marker.id.clone()))
-                        })
-                        .min_by(|left, right| left.0.total_cmp(&right.0))
-                        .map(|(_, id)| id)
-                })
-            })
-            .flatten();
-        if click && target.is_none() {
-            self.chart_drag = Some((position, state.kline_viewport.clone()));
-        }
-        drop(state);
-        if let (Some(id), Some(window)) = (target, window) {
-            self.dispatch(Ok(UiAction::SelectMarker(id)), window, cx);
-        }
-    }
 }
 
 impl BasePanel for CenterWorkspacePanel {
@@ -1217,12 +1225,12 @@ impl Render for CenterWorkspacePanel {
         let state_arc = Arc::clone(&self.state);
         let guard = crate::lock_or_recover(&state_arc);
         let active_nav = guard.layout.active_nav.as_str();
-        let caption = Chrome::caption();
 
         let banners_el =
             (!guard.system_states.is_empty() && active_nav != "nav.training").then(|| {
                 v_flex()
-                    .p_2()
+                    .px_4()
+                    .pt_3()
                     .gap_2()
                     .children(guard.system_states.iter().enumerate().map(|(idx, st)| {
                         let state = st.clone();
@@ -1257,129 +1265,7 @@ impl Render for CenterWorkspacePanel {
             });
 
         let body: gpui_kit::AnyElement = if active_nav == "nav.market" {
-            let conv = guard.layout.color_convention;
-            let chart_element = guard.kline_slice.as_ref().map(|slice| {
-                KlineChartView::new("kline-main-chart", Arc::clone(slice), conv)
-                    .with_crosshair(guard.kline_viewport.crosshair_index)
-                    .with_crosshair_price(guard.kline_viewport.crosshair_price)
-                    .with_dataset_versions(
-                        guard.pinned_chart_version,
-                        Some(guard.latest_dataset_version),
-                    )
-                    .render_chart_with_bounds(Arc::clone(&self.plot_bounds), cx)
-                    .track_focus(&self.focus_handle)
-                    .on_mouse_move(cx.listener(
-                        |panel, event: &gpui_kit::MouseMoveEvent, window, cx| {
-                            if event.dragging() {
-                                if let (Some((start, mut viewport)), Some(bounds)) = (
-                                    panel.chart_drag.clone(),
-                                    *crate::lock_or_recover(&panel.plot_bounds),
-                                ) {
-                                    if bounds.size.width > px(0.) {
-                                        let bars = -((event.position.x - start.x)
-                                            / bounds.size.width
-                                            * viewport.visible_len() as f32)
-                                            .round()
-                                            as isize;
-                                        if bars != 0 {
-                                            viewport.pan(bars);
-                                            crate::lock_or_recover(&panel.state).kline_viewport =
-                                                viewport.clone();
-                                            panel.dispatch(
-                                                Ok(UiAction::ChartViewport(viewport)),
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                    }
-                                }
-                            } else {
-                                panel.chart_pointer(event.position, false, None, cx);
-                            }
-                        },
-                    ))
-                    .on_mouse_down(
-                        gpui_kit::MouseButton::Left,
-                        cx.listener(|panel, event: &gpui_kit::MouseDownEvent, window, cx| {
-                            panel.focus_handle.focus(window, cx);
-                            panel.chart_pointer(event.position, true, Some(window), cx);
-                        }),
-                    )
-                    .on_mouse_up(
-                        gpui_kit::MouseButton::Left,
-                        cx.listener(|panel, _, _, _| panel.chart_drag = None),
-                    )
-                    .on_mouse_up_out(
-                        gpui_kit::MouseButton::Left,
-                        cx.listener(|panel, _, _, _| panel.chart_drag = None),
-                    )
-                    .on_scroll(
-                        cx.listener(|panel, event: &gpui_kit::ScrollEvent, window, cx| {
-                            let Some(bounds) = *crate::lock_or_recover(&panel.plot_bounds) else {
-                                return;
-                            };
-                            let Some((x, _)) =
-                                crate::chart_canvas::pointer_ratio(event.position, bounds)
-                            else {
-                                return;
-                            };
-                            let delta = event.delta.pixel_delta(px(16.));
-                            let viewport = {
-                                let mut state = crate::lock_or_recover(&panel.state);
-                                state.kline_viewport.zoom(
-                                    (-f64::from(delta.y) / 600.).exp().clamp(0.5, 2.),
-                                    f64::from(x),
-                                );
-                                state.kline_viewport.clone()
-                            };
-                            panel.dispatch(Ok(UiAction::ChartViewport(viewport)), window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_key_down(cx.listener(
-                        |panel, event: &gpui_kit::KeyDownEvent, window, cx| {
-                            let mods = &event.keystroke.modifiers;
-                            if mods.control || mods.alt || mods.platform {
-                                return;
-                            }
-                            match event.keystroke.key.as_str() {
-                                "left" => panel.change_viewport(-20, 1., window, cx),
-                                "right" => panel.change_viewport(20, 1., window, cx),
-                                "+" | "=" => panel.change_viewport(0, 0.7, window, cx),
-                                "-" => panel.change_viewport(0, 1.4, window, cx),
-                                "escape" => {
-                                    crate::lock_or_recover(&panel.state)
-                                        .kline_viewport
-                                        .move_crosshair(None, None);
-                                    cx.notify();
-                                }
-                                _ => {}
-                            }
-                        },
-                    ))
-            });
-            h_flex()
-                .id("market-workspace")
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .items_start()
-                .child(self.render_market_sidebar(&guard, cx))
-                .child(
-                    v_flex()
-                        .id("market-main")
-                        .flex_1()
-                        .min_w(px(0.))
-                        .h_full()
-                        .overflow_y_scroll()
-                        .child(self.render_quote_header(&guard, cx))
-                        .child(self.render_chart_toolbar(&guard, cx))
-                        .when_some(chart_element, |column, chart| {
-                            column.child(div().px_3().pt_2().child(chart))
-                        })
-                        .child(self.render_chart_markers(&guard, cx)),
-                )
-                .into_any_element()
+            self.render_market(&guard, cx)
         } else {
             let mut scroll = v_flex()
                 .id("center-scroll")
@@ -1391,260 +1277,7 @@ impl Render for CenterWorkspacePanel {
                 .gap_3();
             match active_nav {
                 "nav.overview" => {
-                    let ccy = guard.scope.report_currency.clone();
-                    let conv = guard.layout.color_convention;
-                    let (cash_opt, nav_opt, pnl_opt, inv_opt, qual, cov_note, recon_cnt) =
-                        if let Some(ov) = &guard.overview {
-                            let is_partial = ov.quality == QualityStatus::Partial;
-                            (
-                                Some(ov.value.cash_value),
-                                if is_partial {
-                                    Some(ov.value.known_partial_net_worth)
-                                } else {
-                                    Some(ov.value.net_worth)
-                                },
-                                ov.value.total_pnl,
-                                Some(ov.value.net_invested),
-                                ov.quality,
-                                ov.value.coverage_summary.clone(),
-                                ov.value.pending_reconciliation_count,
-                            )
-                        } else {
-                            (
-                                None,
-                                None,
-                                None,
-                                None,
-                                QualityStatus::Unavailable,
-                                "尚未加载".to_string(),
-                                0,
-                            )
-                        };
-                    let cash_card = MetricCard::new(
-                        "card-cash",
-                        I18nCatalog::tr("card.cash"),
-                        cash_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_color_convention(conv)
-                    .with_note("可用现金与外币折算")
-                    .with_drilldown("assets.flows");
-                    let nav_card = MetricCard::new(
-                        "card-nav",
-                        I18nCatalog::tr("card.nav"),
-                        nav_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_color_convention(conv)
-                    .with_note(cov_note.clone())
-                    .with_drilldown("assets.holdings");
-                    let pnl_card = MetricCard::new(
-                        "card-total-pnl",
-                        I18nCatalog::tr("card.total_pnl"),
-                        pnl_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_signed_pnl(true)
-                    .with_color_convention(conv)
-                    .with_note("已实现 + 未实现损益")
-                    .with_drilldown("assets.flows");
-                    let inv_card = MetricCard::new(
-                        "card-net-invested",
-                        I18nCatalog::tr("card.net_invested"),
-                        inv_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_color_convention(conv)
-                    .with_note(format!("待对账差异: {recon_cnt}"));
-
-                    let (real_opt, unreal_opt, div_opt, fee_val) =
-                        if let Some(bd) = &guard.breakdown {
-                            (
-                                bd.value.realized_pnl,
-                                bd.value.unrealized_pnl,
-                                bd.value.dividend_and_interest_income,
-                                Some(bd.value.explanatory_total_fees),
-                            )
-                        } else {
-                            (None, None, None, None)
-                        };
-                    let realized_card = MetricCard::new(
-                        "card-realized-pnl",
-                        I18nCatalog::tr("card.realized_pnl"),
-                        real_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_signed_pnl(true)
-                    .with_color_convention(conv);
-                    let unrealized_card = MetricCard::new(
-                        "card-unrealized-pnl",
-                        I18nCatalog::tr("card.unrealized_pnl"),
-                        unreal_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_signed_pnl(true)
-                    .with_color_convention(conv);
-                    let div_card = MetricCard::new(
-                        "card-dividend",
-                        I18nCatalog::tr("card.dividend_interest"),
-                        div_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_color_convention(conv);
-                    let fee_card = MetricCard::new(
-                        "card-fee",
-                        I18nCatalog::tr("card.fee_total"),
-                        fee_val,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_color_convention(conv);
-                    let hero_nav = MetricCard::new(
-                        "hero-nav",
-                        I18nCatalog::tr("overview.hero"),
-                        nav_opt,
-                        ccy.clone(),
-                        qual,
-                    )
-                    .with_color_convention(conv);
-                    let hero_pnl = conv.format_signed_change(pnl_opt, &ccy);
-                    let (hero_pnl_fg, _) = conv.colors(hero_pnl.direction, cx);
-                    let scope_caption = format!(
-                        "{} · {}{} · {}",
-                        if guard.scope.resolved_accounts.is_empty() {
-                            "—".to_string()
-                        } else {
-                            guard.scope.resolved_accounts.join(", ")
-                        },
-                        guard
-                            .scope
-                            .start_date
-                            .map(|date| format!("{date} → "))
-                            .unwrap_or_default(),
-                        guard.scope.as_of_date,
-                        ccy
-                    );
-                    scroll = scroll
-                        .child(
-                            h_flex()
-                                .id("overview-hero")
-                                .w_full()
-                                .pb_3()
-                                .gap_6()
-                                .items_end()
-                                .border_b_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    v_flex()
-                                        .gap_1()
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(caption)
-                                                        .child(I18nCatalog::tr("overview.hero")),
-                                                )
-                                                .child(MetricCard::render_quality_tag(
-                                                    qual,
-                                                    Locale::ZhCn,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(30.))
-                                                .font_semibold()
-                                                .child(hero_nav.formatted_display_line()),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .pb_1()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(caption)
-                                                .child(I18nCatalog::tr("card.total_pnl")),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_semibold()
-                                                .text_color(hero_pnl_fg)
-                                                .child(hero_pnl.text),
-                                        ),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    v_flex()
-                                        .pb_1()
-                                        .items_end()
-                                        .text_xs()
-                                        .text_color(caption)
-                                        .child(scope_caption)
-                                        .child(cov_note),
-                                ),
-                        )
-                        .child(section_heading(
-                            I18nCatalog::tr("overview.assets_section"),
-                            cx,
-                        ))
-                        .child(
-                            h_flex()
-                                .id("overview-cards-grid")
-                                .test_support()
-                                .w_full()
-                                .flex_wrap()
-                                .gap_3()
-                                .child(cash_card.render_card(cx).on_click(cx.listener(
-                                    |panel, _, window, cx| {
-                                        panel.controller.update(cx, |ctl, cx| {
-                                            ctl.navigate("nav.assets", window, cx)
-                                        })
-                                    },
-                                )))
-                                .child(nav_card.render_card(cx).on_click(cx.listener(
-                                    |panel, _, window, cx| {
-                                        panel.controller.update(cx, |ctl, cx| {
-                                            ctl.navigate("nav.assets", window, cx)
-                                        })
-                                    },
-                                )))
-                                .child(pnl_card.render_card(cx).on_click(cx.listener(
-                                    |panel, _, window, cx| {
-                                        panel.controller.update(cx, |ctl, cx| {
-                                            ctl.navigate("nav.assets", window, cx)
-                                        })
-                                    },
-                                )))
-                                .child(inv_card.render_card(cx)),
-                        )
-                        .child(section_heading(
-                            I18nCatalog::tr("overview.breakdown_section"),
-                            cx,
-                        ))
-                        .child(
-                            h_flex()
-                                .id("breakdown-cards-grid")
-                                .test_support()
-                                .w_full()
-                                .flex_wrap()
-                                .gap_3()
-                                .child(realized_card.render_card(cx))
-                                .child(unrealized_card.render_card(cx))
-                                .child(div_card.render_card(cx))
-                                .child(fee_card.render_card(cx)),
-                        );
+                    scroll = scroll.child(self.render_overview(&guard, cx));
                 }
                 "nav.data_center" => {
                     scroll = scroll.child(self.render_data_center(&guard, cx));
@@ -1659,193 +1292,7 @@ impl Render for CenterWorkspacePanel {
                     scroll = scroll.child(self.render_training_page(&guard, cx));
                 }
                 "nav.assets" => {
-                    let lots_summary = guard
-                        .holdings_lots
-                        .as_ref()
-                        .map(|hl| {
-                            hl.value
-                                .open_lots
-                                .iter()
-                                .map(|l| {
-                                    format!(
-                                        "LOT:{}:{}:qty={}:cost={}",
-                                        l.account_id,
-                                        l.asset_id,
-                                        to_canonical_text(l.remaining_quantity),
-                                        to_canonical_text(l.remaining_cost_book)
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" | ")
-                        })
-                        .unwrap_or_default();
-                    let recon_summary = guard
-                        .reconciliation_issues
-                        .as_ref()
-                        .map(|ri| {
-                            ri.value
-                                .iter()
-                                .map(|r| {
-                                    format!(
-                                        "RECON:{}:{}:exp={}:obs={}:diff={}",
-                                        r.account_id,
-                                        r.asset_id,
-                                        r.expected,
-                                        r.observed,
-                                        r.difference
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" | ")
-                        })
-                        .unwrap_or_default();
-                    let lot_rows: Vec<Vec<String>> = guard
-                        .holdings_lots
-                        .as_ref()
-                        .map(|hl| {
-                            hl.value
-                                .open_lots
-                                .iter()
-                                .map(|l| {
-                                    vec![
-                                        l.account_id.clone(),
-                                        l.asset_id.clone(),
-                                        to_canonical_text(l.remaining_quantity),
-                                        to_canonical_text(l.remaining_cost_book),
-                                    ]
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let recon_rows: Vec<Vec<String>> = guard
-                        .reconciliation_issues
-                        .as_ref()
-                        .map(|ri| {
-                            ri.value
-                                .iter()
-                                .map(|r| {
-                                    vec![
-                                        r.account_id.clone(),
-                                        r.asset_id.clone(),
-                                        r.expected.to_string(),
-                                        r.observed.to_string(),
-                                        r.difference.to_string(),
-                                    ]
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let table = |id: &'static str,
-                                 headers: &[&'static str],
-                                 rows: &[Vec<String>],
-                                 cx: &App| {
-                        let cols = headers.len();
-                        v_flex()
-                            .id(id)
-                            .w_full()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .rounded(cx.theme().radius)
-                            .overflow_hidden()
-                            .child(
-                                h_flex()
-                                    .px_3()
-                                    .py_1p5()
-                                    .bg(cx.theme().table_head)
-                                    .text_xs()
-                                    .text_color(caption)
-                                    .children(headers.iter().enumerate().map(|(i, h)| {
-                                        div()
-                                            .flex_1()
-                                            .when(i >= 2, |cell| cell.text_right())
-                                            .child(I18nCatalog::tr(h))
-                                    })),
-                            )
-                            .when(rows.is_empty(), |t| {
-                                t.child(
-                                    div()
-                                        .px_3()
-                                        .py_3()
-                                        .text_xs()
-                                        .text_color(caption)
-                                        .child(I18nCatalog::tr("assets.none")),
-                                )
-                            })
-                            .children(rows.iter().map(|row| {
-                                h_flex()
-                                    .px_3()
-                                    .py_1p5()
-                                    .border_t_1()
-                                    .border_color(cx.theme().table_row_border)
-                                    .text_sm()
-                                    .children(row.iter().take(cols).enumerate().map(|(i, v)| {
-                                        div()
-                                            .flex_1()
-                                            .when(i >= 2, |cell| {
-                                                cell.text_right().font_family(
-                                                    cx.theme().mono_font_family.clone(),
-                                                )
-                                            })
-                                            .child(v.clone())
-                                    }))
-                            }))
-                    };
-                    scroll = scroll
-                        .child(
-                            v_flex()
-                                .id("assets-and-journal-section")
-                                .test_support()
-                                .w_full()
-                                .gap_3()
-                                .child(section_heading(I18nCatalog::tr("assets.lots_section"), cx))
-                                .child(
-                                    div()
-                                        .id("fifo-lots-summary")
-                                        .test_support()
-                                        .w_full()
-                                        .child(table(
-                                            "fifo-lots-table",
-                                            &[
-                                                "assets.account",
-                                                "assets.asset",
-                                                "assets.quantity",
-                                                "assets.cost",
-                                            ],
-                                            &lot_rows,
-                                            cx,
-                                        ))
-                                        .test_text(lots_summary),
-                                )
-                                .child(section_heading(I18nCatalog::tr("assets.recon_section"), cx))
-                                .child(
-                                    div()
-                                        .id("reconciliation-summary")
-                                        .test_support()
-                                        .w_full()
-                                        .child(table(
-                                            "reconciliation-table",
-                                            &[
-                                                "assets.account",
-                                                "assets.asset",
-                                                "assets.expected",
-                                                "assets.observed",
-                                                "assets.difference",
-                                            ],
-                                            &recon_rows,
-                                            cx,
-                                        ))
-                                        .test_text(recon_summary),
-                                )
-                                .child(section_heading(I18nCatalog::tr("assets.flows_section"), cx))
-                                .child(
-                                    div().h(px(240.0)).w_full().child(
-                                        DataTable::new(&self.flows_table)
-                                            .stripe(true)
-                                            .bordered(true),
-                                    ),
-                                ),
-                        )
-                        .child(self.render_asset_controls(&guard, cx));
+                    scroll = scroll.child(self.render_assets(&guard, cx));
                 }
                 _ => {}
             }
@@ -1857,483 +1304,23 @@ impl Render for CenterWorkspacePanel {
             .test_support()
             .aria_label(format!("ActiveView:{active_nav}"))
             .size_full()
-            .bg(cx.theme().background)
+            .bg(Chrome::canvas(cx))
             .when_some(banners_el, |root, banners| root.child(banners))
             .child(body)
     }
 }
 
-pub struct RightAiReviewPanel {
-    focus_handle: FocusHandle,
-    pub(crate) state: Arc<Mutex<WorkbenchSharedState>>,
-    pub(crate) controller: Entity<WorkbenchController>,
-    pub(crate) question: Entity<TextareaState>,
-    pub(crate) session_id: String,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl RightAiReviewPanel {
-    pub fn new(
-        state: Arc<Mutex<WorkbenchSharedState>>,
-        controller: Entity<WorkbenchController>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let question = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(I18nCatalog::tr("form.ai_question"))
-        });
-        let subscription = cx.subscribe(&controller, |_, _, _: &WorkbenchUpdated, cx| cx.notify());
-        Self {
-            focus_handle: cx.focus_handle(),
-            state,
-            controller,
-            question,
-            session_id: format!("session:{}", uuid::Uuid::new_v4()),
-            _subscriptions: vec![subscription],
-        }
-    }
-}
-
-impl BasePanel for RightAiReviewPanel {
-    fn panel_name(&self) -> &'static str {
-        "RightAiReviewPanel"
-    }
-
-    fn closable(&self, _cx: &App) -> bool {
-        false
-    }
-}
-
-impl Panel for RightAiReviewPanel {
-    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        I18nCatalog::tr("nav.ai_panel")
-    }
-
-    fn title_bar(&self, _cx: &App) -> bool {
-        false
-    }
-
-    fn inner_padding(&self, _cx: &App) -> bool {
-        false
-    }
-}
-
-impl EventEmitter<PanelEvent> for RightAiReviewPanel {}
-
-impl Focusable for RightAiReviewPanel {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl Render for RightAiReviewPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let guard = crate::lock_or_recover(&self.state);
-        let scope_text = if let Some(pre) = &guard.pre_send_scope {
-            format!(
-                "模型: {} | 账户: {} | 期间: {} | 含笔记: {} | 锁定范围: {}",
-                pre.model_display,
-                pre.accounts.join(","),
-                pre.period_label,
-                pre.include_notes,
-                pre.is_scope_pinned
-            )
-        } else {
-            "模型: 未配置模型".to_string()
-        };
-
-        let report_summary = if let Some(rep) = &guard.last_ai_report {
-            format!(
-                "AI状态:{:?} | 摘要:{} | 证据数:{} | 拦截引用:{:?}",
-                rep.verification_status,
-                rep.summary,
-                rep.verified_evidence.len(),
-                rep.blocked_citations
-            )
-        } else if let Some(err) = &guard.last_ai_error {
-            format!("AI不可用:{} ({})", err.code, err.message)
-        } else {
-            "等待发起证据化复盘".to_string()
-        };
-        let report = guard.last_ai_report.clone();
-        let pinned = guard.runtime.pinned_scope().is_some();
-        let include_notes = guard.scope.include_notes;
-        let saved_reports = guard.saved_ai_reports.clone();
-        let opened_evidence = guard.opened_ai_evidence.clone();
-        drop(guard);
-        let ctl = self.controller.read(cx);
-        let running = ctl.ai_target == Some(AiRunTarget::Portfolio);
-        let stream = if running {
-            crate::lock_or_recover(&ctl.stream_text).clone()
-        } else {
-            String::new()
-        };
-
-        v_flex()
-            .id("ai-review-panel-root")
-            .test_support()
-            .size_full()
-            .overflow_y_scroll()
-            .px_3()
-            .pb_3()
-            .gap_2()
-            .bg(cx.theme().background)
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .h(px(theme::PANEL_HEADER_HEIGHT))
-                    .flex_none()
-                    .gap_2()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        Icon::new(IconName::Bot)
-                            .small()
-                            .text_color(Chrome::accent()),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child(I18nCatalog::tr("ai.header")),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(Chrome::caption())
-                            .child(I18nCatalog::tr("ai.offline_hint")),
-                    ),
-            )
-            .child(
-                div()
-                    .id("ai-pre-send-scope-bar")
-                    .test_support()
-                    .text_xs()
-                    .p_2()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(cx.theme().radius)
-                    .child(scope_text.clone())
-                    .test_text(scope_text),
-            )
-            .child(
-                Textarea::new(&self.question)
-                    .h(px(110.))
-                    .accessibility_id("ai-question"),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        Button::new("ai-pin-scope")
-                            .small()
-                            .label(I18nCatalog::tr(if pinned {
-                                "action.unpin_scope"
-                            } else {
-                                "action.pin_scope"
-                            }))
-                            .disabled(running)
-                            .on_click(cx.listener(move |panel, _, window, cx| {
-                                panel.controller.update(cx, |ctl, cx| {
-                                    ctl.dispatch(
-                                        UiAction::AiScope {
-                                            pinned: !pinned,
-                                            include_notes,
-                                        },
-                                        window,
-                                        cx,
-                                    )
-                                })
-                            })),
-                    )
-                    .child(
-                        Button::new("ai-include-notes")
-                            .small()
-                            .label(I18nCatalog::tr(if include_notes {
-                                "action.exclude_notes"
-                            } else {
-                                "action.include_notes"
-                            }))
-                            .disabled(running)
-                            .on_click(cx.listener(move |panel, _, window, cx| {
-                                panel.controller.update(cx, |ctl, cx| {
-                                    ctl.dispatch(
-                                        UiAction::AiScope {
-                                            pinned,
-                                            include_notes: !include_notes,
-                                        },
-                                        window,
-                                        cx,
-                                    )
-                                })
-                            })),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("ai-send")
-                            .small()
-                            .primary()
-                            .label(I18nCatalog::tr("action.ai_send"))
-                            .disabled(running)
-                            .on_click(cx.listener(|panel, _, window, cx| panel.send(window, cx))),
-                    )
-                    .child(
-                        Button::new("ai-cancel")
-                            .small()
-                            .label(I18nCatalog::tr("action.ai_cancel"))
-                            .disabled(!running)
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                panel.controller.update(cx, |ctl, cx| ctl.cancel_ai(cx))
-                            })),
-                    )
-                    .child(
-                        Button::new("ai-compact")
-                            .small()
-                            .label(I18nCatalog::tr("action.compact"))
-                            .disabled(running)
-                            .on_click(cx.listener(|panel, _, window, cx| {
-                                let session = panel.session_id.clone();
-                                panel.controller.update(cx, |ctl, cx| {
-                                    ctl.dispatch(UiAction::CompactSession { session }, window, cx)
-                                });
-                            })),
-                    ),
-            )
-            .when(running, |root| {
-                root.child(
-                    div()
-                        .text_xs()
-                        .child(I18nCatalog::tr("form.ai_stream_unverified")),
-                )
-                .child(div().text_sm().child(stream))
-            })
-            .children(report.iter().flat_map(|report| {
-                report.calculations.iter().map(|(label, value, currency)| {
-                    div()
-                        .text_sm()
-                        .child(format!("{label}: {value} {currency}"))
-                })
-            }))
-            .child(
-                div()
-                    .id("ai-report-summary")
-                    .test_support()
-                    .text_xs()
-                    .child(report_summary.clone())
-                    .test_text(report_summary),
-            )
-            .children(report.iter().map(|report| {
-                let status = match report.verification_status {
-                    AiReportVerificationStatus::Verified => "ai.verified",
-                    AiReportVerificationStatus::NeedsReview => "ai.needs_review",
-                };
-                v_flex()
-                    .gap_1()
-                    .child(div().text_sm().child(I18nCatalog::tr(status)))
-                    .children(
-                        report
-                            .limitations
-                            .iter()
-                            .map(|text| div().text_xs().child(text.clone())),
-                    )
-                    .children(
-                        report
-                            .newer_data_available_notice
-                            .iter()
-                            .map(|text| div().text_xs().child(text.clone())),
-                    )
-                    .child(div().text_sm().child(I18nCatalog::tr("ai.evidence")))
-                    .children(report.verified_evidence.iter().map(|reference| {
-                        let reference = reference.clone();
-                        Button::new(format!("ai-evidence:{}", reference.id))
-                            .small()
-                            .label(reference.label.clone())
-                            .on_click(cx.listener(move |panel, _, window, cx| {
-                                panel.controller.update(cx, |ctl, cx| {
-                                    ctl.dispatch(
-                                        UiAction::OpenEvidence(reference.clone()),
-                                        window,
-                                        cx,
-                                    )
-                                })
-                            }))
-                    }))
-            }))
-            .children(opened_evidence.iter().map(|evidence| {
-                div()
-                    .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(
-                        serde_json::to_string_pretty(&evidence["receipt"]["value"])
-                            .unwrap_or_default(),
-                    )
-            }))
-            .child(div().text_sm().child(I18nCatalog::tr("ai.saved_reports")))
-            .children(saved_reports.into_iter().map(|report| {
-                let run_id = report.run_id.clone();
-                Button::new(format!("ai-saved-report:{run_id}"))
-                    .small()
-                    .label(format!(
-                        "{} · {} · {}",
-                        report.model_id,
-                        report.frozen_scope.as_of_date,
-                        report.frozen_scope.resolved_accounts.join(",")
-                    ))
-                    .on_click(cx.listener(move |panel, _, window, cx| {
-                        panel.controller.update(cx, |ctl, cx| {
-                            ctl.dispatch(UiAction::OpenAiReport(run_id.clone()), window, cx)
-                        })
-                    }))
-            }))
-    }
-}
-
-pub struct BottomTaskStatusPanel {
-    focus_handle: FocusHandle,
-    state: Arc<Mutex<WorkbenchSharedState>>,
-    controller: Entity<WorkbenchController>,
-    _subscription: Subscription,
-}
-
-impl BottomTaskStatusPanel {
-    pub fn new(
-        state: Arc<Mutex<WorkbenchSharedState>>,
-        controller: Entity<WorkbenchController>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let subscription = cx.subscribe(&controller, |_, _, _: &WorkbenchUpdated, cx| cx.notify());
-        Self {
-            focus_handle: cx.focus_handle(),
-            state,
-            controller,
-            _subscription: subscription,
-        }
-    }
-}
-
-impl BasePanel for BottomTaskStatusPanel {
-    fn panel_name(&self) -> &'static str {
-        "BottomTaskStatusPanel"
-    }
-
-    fn closable(&self, _cx: &App) -> bool {
-        false
-    }
-}
-
-impl Panel for BottomTaskStatusPanel {
-    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        I18nCatalog::tr("nav.tasks")
-    }
-
-    fn title_bar(&self, _cx: &App) -> bool {
-        false
-    }
-
-    fn inner_padding(&self, _cx: &App) -> bool {
-        false
-    }
-}
-
-impl EventEmitter<PanelEvent> for BottomTaskStatusPanel {}
-
-impl Focusable for BottomTaskStatusPanel {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl Render for BottomTaskStatusPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let guard = crate::lock_or_recover(&self.state);
-        let job_text = if let Some(snap) = &guard.last_job_snapshot {
-            let status = match &snap.state {
-                JobState::Running => "执行中",
-                JobState::Succeeded if snap.worker_finished => "已完成",
-                JobState::Succeeded => "已提交，正在收尾",
-                JobState::Failed(_) => "失败",
-                JobState::Cancelled(_) => "已取消",
-                JobState::TimedOut(_) => "超时",
-            };
-            format!(
-                "任务: {} | {} · {} | 已准备 {} 条 · 已发布 {} 条",
-                snap.name,
-                status,
-                snap.progress.phase,
-                snap.progress.records_prepared,
-                snap.progress.records_published
-            )
-        } else {
-            "后台任务空闲".to_string()
-        };
-        let has_active_sync = guard.active_sync_job.is_some();
-        let notice = guard.ui_notice.clone();
-        let error = guard
-            .ui_error
-            .as_ref()
-            .map(|error| format!("{} · {}", error.message, error.trace_id));
-        drop(guard);
-
-        let has_error = error.is_some();
-        h_flex()
-            .id("bottom-task-panel-root")
-            .test_support()
-            .size_full()
-            .px_3()
-            .pt_2()
-            .gap_3()
-            .items_start()
-            .text_xs()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .items_center()
-                    .child(Icon::new(IconName::PanelBottom).xsmall())
-                    .child(div().font_semibold().child(I18nCatalog::tr("nav.tasks"))),
-            )
-            .child(div().w(px(1.)).h(px(12.)).bg(cx.theme().border))
-            .child(div().text_color(Chrome::caption()).child(job_text.clone()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .when(has_error, |text| text.text_color(cx.theme().danger))
-                    .child(error.unwrap_or(notice)),
-            )
-            .child(
-                Button::new("bottom-cancel-sync")
-                    .small()
-                    .disabled(!has_active_sync)
-                    .label(I18nCatalog::tr("action.cancel_sync"))
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.controller.update(cx, |ctl, cx| ctl.cancel_sync(cx))
-                    })),
-            )
-            .test_text(job_text)
-    }
-}
-
 pub struct DeltaWorkbench {
     pub(crate) state: Arc<Mutex<WorkbenchSharedState>>,
-    dock_area: Entity<DockArea>,
+    pub(crate) dock_area: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
-    center_panel: Entity<CenterWorkspacePanel>,
-    right_ai_panel: Entity<RightAiReviewPanel>,
+    pub(crate) center_panel: Entity<CenterWorkspacePanel>,
+    pub(crate) right_ai_panel: Entity<RightAiReviewPanel>,
     _bottom_task_panel: Entity<BottomTaskStatusPanel>,
     pub(crate) controller: Entity<WorkbenchController>,
-    scope_fields: FormFields,
+    pub(crate) scope_fields: FormFields,
     last_scope_descriptor: String,
+    last_applied_theme: Option<ThemePreference>,
     last_training_workspace_run: Option<String>,
     _subscription: Subscription,
     _poll_task: Task<()>,
@@ -2413,7 +1400,16 @@ impl DeltaWorkbench {
             window,
             |workbench, _, _: &WorkbenchUpdated, window, cx| {
                 // Drop `workbench.state` lock before updating `scope_fields` entities (`UI-B08`).
-                let (target, start_str, end_str, descriptor, right, bottom, current_ws_run) = {
+                let (
+                    target,
+                    start_str,
+                    end_str,
+                    descriptor,
+                    right,
+                    bottom,
+                    theme_mode,
+                    current_ws_run,
+                ) = {
                     let state = crate::lock_or_recover(&workbench.state);
                     let target = match &state.scope.target {
                         ScopeTarget::AllAccounts => "all".into(),
@@ -2439,9 +1435,14 @@ impl DeltaWorkbench {
                         descriptor,
                         state.layout.right_ai_open,
                         state.layout.bottom_tasks_open,
+                        state.layout.theme_mode,
                         current_ws_run,
                     )
                 };
+                if workbench.last_applied_theme != Some(theme_mode) {
+                    crate::theme::apply_delta_theme_mode(theme_mode, cx);
+                    workbench.last_applied_theme = Some(theme_mode);
+                }
                 if descriptor != workbench.last_scope_descriptor {
                     workbench
                         .scope_fields
@@ -2510,6 +1511,7 @@ impl DeltaWorkbench {
             controller,
             scope_fields,
             last_scope_descriptor: String::new(),
+            last_applied_theme: None,
             last_training_workspace_run: None,
             _subscription: subscription,
             _poll_task: poll_task,
@@ -2519,7 +1521,7 @@ impl DeltaWorkbench {
         }
     }
 
-    fn is_any_non_workspace_or_training_input_focused(
+    pub(crate) fn is_any_non_workspace_or_training_input_focused(
         &self,
         window: &Window,
         cx: &App,
@@ -2548,383 +1550,6 @@ impl DeltaWorkbench {
 
     pub fn center_panel(&self) -> &Entity<CenterWorkspacePanel> {
         &self.center_panel
-    }
-
-    fn apply_scope_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let result = (|| {
-            let target = self.scope_fields.value("form.scope_target", cx);
-            let start = self.scope_fields.value("form.scope_start", cx);
-            let end = self.scope_fields.value("form.scope_end", cx);
-            let date = |value: &str| {
-                NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-                    .map_err(|_| ErrorEnvelope::new("INVALID_DATE", "日期请填写 YYYY-MM-DD", false))
-            };
-            let mut scope = AnalysisScope::all_accounts(
-                date(&end)?,
-                self.state.lock().unwrap().scope.report_currency.clone(),
-            );
-            scope.start_date = if start.trim().is_empty() {
-                None
-            } else {
-                Some(date(&start)?)
-            };
-            if scope
-                .start_date
-                .is_some_and(|start| start > scope.as_of_date)
-            {
-                return Err(ErrorEnvelope::new(
-                    "INVALID_RANGE",
-                    "开始日期须早于或等于截止日期",
-                    false,
-                ));
-            }
-            scope.target = if target.trim() == "all" {
-                ScopeTarget::AllAccounts
-            } else if let Some(id) = target.trim().strip_prefix("portfolio:") {
-                ScopeTarget::Portfolio(id.to_string())
-            } else {
-                ScopeTarget::Accounts(
-                    target
-                        .split([',', '，'])
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                )
-            };
-            scope.include_notes = self.state.lock().unwrap().scope.include_notes;
-            Ok(scope)
-        })();
-        match result {
-            Ok(scope) => self
-                .controller
-                .update(cx, |ctl, cx| ctl.change_scope(scope, window, cx)),
-            Err(error) => {
-                self.state.lock().unwrap().ui_error = Some(error);
-                cx.notify();
-            }
-        }
-    }
-}
-
-fn nav_icon(key: &str) -> IconName {
-    match key {
-        "nav.overview" => IconName::LayoutDashboard,
-        "nav.market" => IconName::Globe,
-        "nav.assets" => IconName::ChartPie,
-        "nav.journal" => IconName::BookOpen,
-        "nav.training" => IconName::ChartPie,
-        "nav.data_center" => IconName::HardDrive,
-        "nav.settings" => IconName::Settings,
-        "nav.ai_panel" => IconName::Bot,
-        _ => IconName::PanelBottom,
-    }
-}
-
-/// One entry of the left icon rail: icon over a short label, Longbridge-style.
-fn rail_item(
-    id: SharedString,
-    key: &'static str,
-    active: bool,
-    cx: &App,
-) -> crate::components::ObservedStatefulDiv {
-    let label = I18nCatalog::tr(key);
-    let fg = if active {
-        cx.theme().foreground
-    } else {
-        Chrome::caption()
-    };
-    v_flex()
-        .id(id)
-        .test_support()
-        .aria_label(label)
-        .w(px(theme::NAV_RAIL_WIDTH - 12.))
-        .py_1p5()
-        .gap_0p5()
-        .items_center()
-        .rounded(cx.theme().radius_lg)
-        .cursor_pointer()
-        .when(active, |item| item.bg(Chrome::hover()))
-        .hover(|item| item.bg(Chrome::hover()))
-        .child(Icon::new(nav_icon(key)).size_5().text_color(fg))
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(fg)
-                .when(active, |label| label.font_semibold())
-                .child(label),
-        )
-}
-
-impl Render for DeltaWorkbench {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Read only the header/status-bar metadata under the lock: zero `WorkbenchSharedState::clone()` (`UI-Q01`).
-        let (active_nav, scope_text, accounts_text, ai_open, tasks_open, as_of_currency) = {
-            let state = crate::lock_or_recover(&self.state);
-            let active_nav = state.layout.active_nav.clone();
-            let scope_text = format!(
-                "{} · {} · {}{} · {} · 数据 v{} / 账本 r{}",
-                I18nCatalog::tr(&active_nav),
-                state.scope.resolved_accounts.join(", "),
-                state
-                    .scope
-                    .start_date
-                    .map(|date| format!("{date} 至 "))
-                    .unwrap_or_default(),
-                state.scope.as_of_date,
-                state.scope.report_currency,
-                state.scope.dataset_version,
-                state.scope.ledger_revision
-            );
-            let accounts_text = if state.scope.resolved_accounts.is_empty() {
-                "无账户".to_string()
-            } else {
-                format!("账户 {}", state.scope.resolved_accounts.join(", "))
-            };
-            let as_of_currency = format!(
-                "截至 {} · {}",
-                state.scope.as_of_date, state.scope.report_currency
-            );
-            (
-                active_nav,
-                scope_text,
-                accounts_text,
-                state.layout.right_ai_open,
-                state.layout.bottom_tasks_open,
-                as_of_currency,
-            )
-        };
-        let update_badge =
-            crate::lifecycle::update_state().and_then(|update| match update.status {
-                crate::lifecycle::UpdateStatus::Ready { version } => Some((
-                    format!("{} {version}", I18nCatalog::tr("update.ready")),
-                    false,
-                )),
-                crate::lifecycle::UpdateStatus::BusyConfirm { .. } => {
-                    Some((I18nCatalog::tr("update.busy_confirm").to_string(), true))
-                }
-                _ => None,
-            });
-        let toggle = |id: &'static str, icon: IconName, tip: &'static str, on: bool| {
-            Button::new(id)
-                .icon(icon)
-                .ghost()
-                .small()
-                .tooltip(I18nCatalog::tr(tip))
-                .selected(on)
-        };
-        v_flex()
-            .id("delta-workbench-root")
-            .test_support()
-            .on_key_down(
-                cx.listener(|workbench, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    let is_training_ws = {
-                        let g = workbench.state.lock().unwrap();
-                        g.layout.active_nav == "nav.training"
-                            && g.training.mode == crate::training_ui::TrainingViewMode::Workspace
-                    };
-                    if !is_training_ws {
-                        return;
-                    }
-                    let (global_focused, trn_focused) =
-                        workbench.is_any_non_workspace_or_training_input_focused(window, cx);
-                    if global_focused || trn_focused {
-                        return;
-                    }
-                    workbench.center_panel.update(cx, |panel, cx| {
-                        panel.handle_training_workspace_key_down(event, window, cx);
-                    });
-                }),
-            )
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(
-                // Toolbar: brand, active page, compact scope controls and dock toggles.
-                h_flex()
-                    .id("workbench-top-bar")
-                    .w_full()
-                    .h(px(theme::TOOLBAR_HEIGHT))
-                    .flex_none()
-                    .pr_2()
-                    .gap_2()
-                    .items_center()
-                    .bg(Chrome::shell())
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .w(px(theme::NAV_RAIL_WIDTH))
-                            .h_full()
-                            .flex_none()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(24.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.))
-                                    .bg(rgb(0x3C4043))
-                                    .text_color(cx.theme().background)
-                                    .text_sm()
-                                    .font_bold()
-                                    .child("Δ"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .flex_none()
-                            .child(I18nCatalog::tr(&active_nav)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(Chrome::caption())
-                            .truncate()
-                            .min_w(px(0.))
-                            .child(accounts_text),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_1()
-                            .items_center()
-                            .child(self.scope_fields.compact("form.scope_target", 140.))
-                            .child(self.scope_fields.compact("form.scope_start", 100.))
-                            .child(div().text_xs().text_color(Chrome::caption()).child("→"))
-                            .child(self.scope_fields.compact("form.scope_end", 100.))
-                            .child(
-                                Button::new("scope-apply")
-                                    .small()
-                                    .primary()
-                                    .label(I18nCatalog::tr("action.apply_scope"))
-                                    .on_click(cx.listener(|workbench, _, window, cx| {
-                                        workbench.apply_scope_controls(window, cx)
-                                    })),
-                            ),
-                    )
-                    .when_some(update_badge, |bar, (label, warning)| {
-                        bar.child(
-                            Button::new("update-ready-badge")
-                                .small()
-                                .when(!warning, |button| button.primary())
-                                .when(warning, |button| button.warning())
-                                .label(label)
-                                .on_click(cx.listener(|workbench, _, window, cx| {
-                                    workbench.controller.update(cx, |ctl, cx| {
-                                        ctl.navigate("nav.settings", window, cx)
-                                    })
-                                })),
-                        )
-                    })
-                    .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
-                    .child(
-                        toggle("dock-toggle-ai", IconName::Bot, "nav.ai_panel", ai_open).on_click(
-                            cx.listener(|workbench, _, window, cx| {
-                                {
-                                    let mut state = workbench.state.lock().unwrap();
-                                    state.layout.right_ai_open = !state.layout.right_ai_open;
-                                }
-                                workbench.controller.update(cx, |ctl, cx| {
-                                    ctl.dispatch(UiAction::SaveLayout, window, cx)
-                                });
-                            }),
-                        ),
-                    )
-                    .child(
-                        toggle(
-                            "dock-toggle-tasks",
-                            IconName::PanelBottom,
-                            "nav.tasks",
-                            tasks_open,
-                        )
-                        .on_click(cx.listener(
-                            |workbench, _, window, cx| {
-                                {
-                                    let mut state = workbench.state.lock().unwrap();
-                                    state.layout.bottom_tasks_open =
-                                        !state.layout.bottom_tasks_open;
-                                }
-                                workbench.controller.update(cx, |ctl, cx| {
-                                    ctl.dispatch(UiAction::SaveLayout, window, cx)
-                                });
-                            },
-                        )),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .child(
-                        v_flex()
-                            .id("workbench-nav-rail")
-                            .test_support()
-                            .w(px(theme::NAV_RAIL_WIDTH))
-                            .flex_none()
-                            .h_full()
-                            .py_2()
-                            .gap_1()
-                            .items_center()
-                            .bg(Chrome::shell())
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .children(
-                                PRIMARY_NAV_KEYS
-                                    .iter()
-                                    .filter(|key| **key != "nav.settings")
-                                    .map(|&key| self.rail_button(key, &active_nav, cx)),
-                            )
-                            .child(div().flex_1())
-                            .child(self.rail_button("nav.settings", &active_nav, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h_full()
-                            .child(self.dock_area.clone()),
-                    ),
-            )
-            .child(
-                // Status bar: scope/version on the left, as-of and currency on the right.
-                h_flex()
-                    .id("workbench-status-bar")
-                    .w_full()
-                    .h(px(theme::STATUS_BAR_HEIGHT))
-                    .flex_none()
-                    .px_3()
-                    .gap_3()
-                    .items_center()
-                    .bg(Chrome::shell())
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(Chrome::caption())
-                    .child(
-                        div()
-                            .id("workbench-scope-badge")
-                            .test_support()
-                            .truncate()
-                            .min_w(px(0.))
-                            .child(scope_text.clone())
-                            .test_text(scope_text),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_1()
-                            .items_center()
-                            .child(Icon::new(IconName::Calendar).xsmall())
-                            .child(as_of_currency),
-                    ),
-            )
     }
 }
 
@@ -3260,25 +1885,6 @@ impl DeltaWorkbench {
                 }
             },
         }
-    }
-
-    fn rail_button(
-        &self,
-        key: &'static str,
-        active_nav: &str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        rail_item(
-            SharedString::from(format!("nav-btn-{}", key.replace('.', "-"))),
-            key,
-            active_nav == key,
-            cx,
-        )
-        .on_click(cx.listener(move |workbench, _, window, cx| {
-            workbench
-                .controller
-                .update(cx, |ctl, cx| ctl.navigate(key, window, cx))
-        }))
     }
 }
 
@@ -3912,6 +2518,7 @@ pub(crate) fn verification_app_paths(data_dir: &Path) -> delta_app::ResolvedAppP
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::i18n::PRIMARY_NAV_KEYS;
     use delta_app::{
         count_visible_windows_for_current_process, parse_decimal_lossless,
         set_note_save_fault_injection_for_test, AccountBalanceSnapshotDto, AutosaveStatus,
@@ -5149,6 +3756,84 @@ pub mod tests {
             reloaded_tray.close_action,
             crate::tray::CloseAction::MinimizeToTray
         );
+        assert_eq!(count_visible_windows_for_current_process(), 0);
+
+        cx.update(|window, _| window.remove_window());
+        host.shutdown().unwrap();
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[gpui_kit::test]
+    async fn theme_mode_and_settings_tab_persist_and_survive_legacy_layout_json(
+        cx: &mut TestAppContext,
+    ) {
+        apply_process_quiet_guards();
+        let tmp = temp_test_dir("theme_and_settings_tab");
+        let legacy_path = layout_config_path(&tmp);
+        fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        fs::write(
+            &legacy_path,
+            serde_json::to_vec_pretty(&json!({
+                "version": LAYOUT_SCHEMA_VERSION,
+                "active_nav": "nav.overview",
+                "right_ai_open": true,
+                "bottom_tasks_open": true,
+                "color_convention": "red_up_green_down",
+                "locale": "zh_cn",
+                "report_currency": "USD",
+                "display_timezone": "UTC"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (loaded, fallback) = load_or_default_layout(&tmp);
+        assert!(fallback.is_none());
+        assert_eq!(loaded.theme_mode, ThemePreference::Light);
+        assert_eq!(loaded.settings_tab, SettingsTab::Appearance);
+
+        let paths = resolve_app_paths(Some(BuildChannel::Source), Some(&tmp)).unwrap();
+        let svc = AppService::open(paths, "USD", "USD", "UTC", true).unwrap();
+        let host = AppHost::from_service(svc);
+        cx.update(gpui_kit::init);
+        let (workbench, cx) = cx.add_window_view(|window, cx| {
+            DeltaWorkbench::new(
+                host.clone(),
+                tmp.clone(),
+                NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
+                window,
+                cx,
+            )
+        });
+        let (controller, state) = cx.update(|_, cx| {
+            let view = workbench.read(cx);
+            (view.controller.clone(), Arc::clone(view.shared_state()))
+        });
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+
+        cx.update(|window, cx| {
+            controller.update(cx, |ctl, cx| {
+                ctl.toggle_theme_mode(window, cx);
+                ctl.set_settings_tab(SettingsTab::AiModel, window, cx);
+            });
+        });
+        controller
+            .condition::<WorkbenchUpdated>(cx, |ctl, _| ctl.is_idle())
+            .await;
+
+        assert_eq!(
+            state.lock().unwrap().layout.theme_mode,
+            ThemePreference::Dark
+        );
+        assert_eq!(
+            state.lock().unwrap().layout.settings_tab,
+            SettingsTab::AiModel
+        );
+        let (reloaded, fallback) = load_or_default_layout(&tmp);
+        assert!(fallback.is_none());
+        assert_eq!(reloaded.theme_mode, ThemePreference::Dark);
+        assert_eq!(reloaded.settings_tab, SettingsTab::AiModel);
         assert_eq!(count_visible_windows_for_current_process(), 0);
 
         cx.update(|window, _| window.remove_window());

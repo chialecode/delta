@@ -1102,7 +1102,7 @@ impl Render for M4NextBarBenchView {
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_xs()
-                            .text_color(Chrome::caption())
+                            .text_color(Chrome::caption(cx))
                             .child(format!(
                                 "模拟总权益 {} {ccy} · 可用现金 {} {ccy} · 活动挂单 {}",
                                 to_canonical_text(ws.account.total_equity),
