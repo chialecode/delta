@@ -33,7 +33,9 @@ use std::time::{Duration, Instant};
 
 mod jobs;
 use jobs::SyncControl;
-pub use jobs::{ErrorEnvelope, JobController, JobId, JobProgressDto, JobSnapshot, JobState};
+pub use jobs::{
+    ErrorEnvelope, JobController, JobId, JobProgressDto, JobSnapshot, JobStageProgressDto, JobState,
+};
 
 mod probes;
 

@@ -1141,3 +1141,216 @@ fn m5_prepare_rejects_bad_url_propagates_timeout_and_backfills_earlier_from() {
         "backfill should increase bar_count: {count_narrow} -> {count_wide}"
     );
 }
+
+#[test]
+fn job_progress_dto_deserializes_legacy_json_defaults() {
+    let legacy = r#"{"phase":"同步中","records_prepared":12,"records_published":10}"#;
+    let parsed: crate::JobProgressDto = serde_json::from_str(legacy).unwrap();
+    assert_eq!(parsed.phase, "同步中");
+    assert_eq!(parsed.records_prepared, 12);
+    assert_eq!(parsed.records_published, 10);
+    assert!(parsed.detail.is_empty());
+    assert_eq!(parsed.current_step, 0);
+    assert_eq!(parsed.total_steps, 0);
+    assert_eq!(parsed.percent, None);
+    assert!(parsed.stages.is_empty());
+
+    let rich = crate::JobProgressDto {
+        phase: "准备训练数据 1/6 · 日线 (1d) · Binance".into(),
+        records_prepared: 3400,
+        records_published: 0,
+        detail: "正在下载币安 BTC/USDT 日线历史归档 (12/112 月)".into(),
+        current_step: 1,
+        total_steps: 6,
+        percent: Some(5),
+        stages: vec![crate::JobStageProgressDto {
+            key: "1d".into(),
+            label: "日线 (1d)".into(),
+            source_label: "Binance 公开历史行情 + OKX 交叉核验".into(),
+            active_source: "Binance".into(),
+            status: "running".into(),
+            completed_units: 12,
+            total_units: Some(112),
+            bars_fetched: 360,
+            ready_to_train: false,
+        }],
+    };
+    let roundtrip: crate::JobProgressDto =
+        serde_json::from_str(&serde_json::to_string(&rich).unwrap()).unwrap();
+    assert_eq!(roundtrip, rich);
+}
+
+#[test]
+fn m5_prepare_job_exposes_live_progress_sources_and_early_1d_readiness() {
+    let sandbox = M5Sandbox::new("prep-live-progress");
+    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
+    fixture.set_delay_ms(25);
+    let svc = sandbox.app();
+    let job = svc.start_prepare_training_data(
+        PrepareTrainingDataRequest {
+            timeframes: vec![Timeframe::D1, Timeframe::H4],
+            from: NaiveDate::from_ymd_opt(2025, 6, 1),
+            base_urls: fixture.base_urls(),
+            ..Default::default()
+        },
+        std::time::Duration::from_secs(120),
+    );
+
+    let started = std::time::Instant::now();
+    let mut saw_live_detail = false;
+    let mut saw_mid_percent = false;
+    let mut saw_early_1d_ready = false;
+    let mut saw_sources = false;
+    let mut prev_percent: u8 = 0;
+
+    let final_snap = loop {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "prepare job timed out in test"
+        );
+        let snap = svc.jobs().snapshot(job).unwrap();
+        let p = &snap.progress;
+        if let Some(pct) = p.percent {
+            assert!(
+                pct >= prev_percent,
+                "percent must be monotonic: {prev_percent} -> {pct}"
+            );
+            if matches!(snap.state, crate::service::JobState::Running) {
+                assert!(
+                    pct <= 99,
+                    "percent must stay <= 99 while running, got {pct}"
+                );
+                if pct > 0 {
+                    saw_mid_percent = true;
+                }
+            }
+            prev_percent = pct;
+        }
+        if !snap.worker_finished && (p.detail.contains("币安") || p.detail.contains("欧易")) {
+            saw_live_detail = true;
+        }
+        if let (Some(d1), Some(h4)) = (
+            p.stages.iter().find(|s| s.key == "1d"),
+            p.stages.iter().find(|s| s.key == "4h"),
+        ) {
+            if d1.source_label.contains("Binance") && d1.source_label.contains("OKX") {
+                saw_sources = true;
+            }
+            if !snap.worker_finished && d1.ready_to_train && h4.status != "done" {
+                saw_early_1d_ready = true;
+            }
+        }
+        if snap.worker_finished {
+            break snap;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    };
+
+    assert!(
+        matches!(final_snap.state, crate::service::JobState::Succeeded),
+        "expected Succeeded, got {:?}",
+        final_snap.state
+    );
+    assert!(saw_live_detail, "expected live Chinese sub-step detail");
+    assert!(saw_mid_percent, "expected intermediate percent in 1..=99");
+    assert!(saw_sources, "expected explicit Binance + OKX source_label");
+    assert!(
+        saw_early_1d_ready,
+        "expected 1d stage to become ready_to_train before entire job finished"
+    );
+    assert_eq!(final_snap.progress.percent, Some(100));
+    assert_eq!(final_snap.progress.total_steps, 4);
+    assert_eq!(final_snap.progress.current_step, 4);
+    assert!(final_snap.progress.records_prepared > 0);
+    assert_eq!(
+        final_snap.progress.records_published,
+        final_snap.progress.records_prepared
+    );
+    assert_eq!(final_snap.progress.stages.len(), 2);
+    for stage in &final_snap.progress.stages {
+        assert_eq!(stage.status, "done", "{stage:?}");
+        assert!(stage.ready_to_train, "{stage:?}");
+        assert!(stage.bars_fetched > 0, "{stage:?}");
+    }
+}
+
+#[test]
+fn m5_prepare_cancellation_marks_stage_cancelled_and_preserves_completed_1d() {
+    let sandbox = M5Sandbox::new("prep-cancel-stage");
+    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
+    fixture.set_delay_ms(40);
+    let svc = sandbox.app();
+    let job = svc.start_prepare_training_data(
+        PrepareTrainingDataRequest {
+            timeframes: vec![Timeframe::D1, Timeframe::H4],
+            from: NaiveDate::from_ymd_opt(2025, 6, 1),
+            base_urls: fixture.base_urls(),
+            ..Default::default()
+        },
+        std::time::Duration::from_secs(120),
+    );
+
+    let wait_started = std::time::Instant::now();
+    loop {
+        assert!(
+            wait_started.elapsed() < std::time::Duration::from_secs(60),
+            "4h stage never entered running state"
+        );
+        let snap = svc.jobs().snapshot(job).unwrap();
+        let d1_done = snap
+            .progress
+            .stages
+            .iter()
+            .any(|s| s.key == "1d" && s.status == "done" && s.ready_to_train);
+        let h4_running = snap
+            .progress
+            .stages
+            .iter()
+            .any(|s| s.key == "4h" && s.status == "running");
+        if d1_done && h4_running {
+            break;
+        }
+        assert!(
+            !snap.worker_finished,
+            "job finished before cancellation could be tested: {:?}",
+            snap.progress
+        );
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+
+    svc.jobs().cancel_job(job).unwrap();
+    let done = svc
+        .jobs()
+        .wait_finished(job, std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(
+        matches!(done.state, crate::service::JobState::Cancelled(_)),
+        "expected Cancelled, got {:?}",
+        done.state
+    );
+    assert!(
+        done.progress.percent.is_some_and(|pct| pct < 100),
+        "cancelled job must never report 100%: {:?}",
+        done.progress
+    );
+    let d1 = done.progress.stages.iter().find(|s| s.key == "1d").unwrap();
+    let h4 = done.progress.stages.iter().find(|s| s.key == "4h").unwrap();
+    assert_eq!(d1.status, "done");
+    assert!(d1.ready_to_train);
+    assert_eq!(h4.status, "cancelled");
+    assert!(!h4.ready_to_train);
+    assert!(
+        svc.store()
+            .get_sync_checkpoint("binance", "bars", "BINANCE:BTC/USDT:1d:raw")
+            .unwrap()
+            .is_some(),
+        "completed 1d batch must stay persisted after cancelling 4h"
+    );
+    assert!(
+        svc.store()
+            .get_sync_checkpoint("binance", "bars", "BINANCE:BTC/USDT:4h:raw")
+            .unwrap()
+            .is_none(),
+        "cancelled 4h batch must roll back without advancing watermark"
+    );
+}

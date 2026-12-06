@@ -65,11 +65,39 @@ pub struct JobSnapshot {
     pub progress: JobProgressDto,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobStageProgressDto {
+    pub key: String,
+    pub label: String,
+    pub source_label: String,
+    #[serde(default)]
+    pub active_source: String,
+    pub status: String,
+    #[serde(default)]
+    pub completed_units: usize,
+    #[serde(default)]
+    pub total_units: Option<usize>,
+    #[serde(default)]
+    pub bars_fetched: usize,
+    #[serde(default)]
+    pub ready_to_train: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct JobProgressDto {
     pub phase: String,
     pub records_prepared: usize,
     pub records_published: usize,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub current_step: usize,
+    #[serde(default)]
+    pub total_steps: usize,
+    #[serde(default)]
+    pub percent: Option<u8>,
+    #[serde(default)]
+    pub stages: Vec<JobStageProgressDto>,
 }
 
 struct ManagedJob {
@@ -151,6 +179,7 @@ impl JobController {
             ..Default::default()
         }));
         let progress_worker = Arc::clone(&progress);
+        let progress_after = Arc::clone(&progress);
 
         let cancel_clone = Arc::clone(&cancel_flag);
         let state_clone = Arc::clone(&state);
@@ -205,6 +234,11 @@ impl JobController {
             } else {
                 match result {
                     Ok(Ok(())) => {
+                        let mut p = progress_after.lock().unwrap_or_else(|e| e.into_inner());
+                        if p.percent.is_some() {
+                            p.percent = Some(100);
+                        }
+                        drop(p);
                         *guard = JobState::Succeeded;
                     }
                     Ok(Err(env)) => {

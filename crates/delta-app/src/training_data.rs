@@ -16,6 +16,8 @@ pub const CROSSCHECK_TRAINING_INSTRUMENT: &str = "OKX:BTC/USDT";
 pub const BINANCE_BTC_LISTING_MS: i64 = 1_502_942_400_000;
 /// Bars re-read below each watermark so late revisions are noticed (`S-09`).
 const OVERLAP_BARS: i64 = 3;
+/// Bounded concurrency for immutable Binance monthly archive downloads (Issue #30).
+const ARCHIVE_DOWNLOAD_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrepareTrainingDataRequest {
@@ -127,6 +129,9 @@ fn provider_error(error: delta_data::ProviderError) -> ErrorEnvelope {
             | delta_data::ProviderError::ForbiddenEndpoint(_)
     );
     let code = match &error {
+        delta_data::ProviderError::Http { provider, .. } if provider == "sync-control" => {
+            "sync_cancelled"
+        }
         delta_data::ProviderError::RateLimited { .. } => "rate_limited",
         delta_data::ProviderError::ChecksumMismatch { .. } => "archive_checksum_mismatch",
         delta_data::ProviderError::Http { .. } => "network_unavailable",
@@ -141,6 +146,409 @@ fn month_start(date: NaiveDate) -> NaiveDate {
 
 fn at_midnight(date: NaiveDate) -> DateTime<Utc> {
     Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).unwrap())
+}
+
+fn stage_label(tf: Timeframe) -> &'static str {
+    match tf {
+        Timeframe::D1 => "日线 (1d)",
+        Timeframe::H4 => "4小时 (4h)",
+        Timeframe::H1 => "1小时 (1h)",
+    }
+}
+
+fn timeframe_zh(tf: Timeframe) -> &'static str {
+    match tf {
+        Timeframe::D1 => "日线",
+        Timeframe::H4 => "4小时",
+        Timeframe::H1 => "1小时",
+    }
+}
+
+fn source_label_for_instruments(instruments: &[String]) -> String {
+    let has_binance = instruments.iter().any(|id| id.starts_with("BINANCE:"));
+    let has_okx = instruments.iter().any(|id| id.starts_with("OKX:"));
+    match (has_binance, has_okx) {
+        (true, true) => "Binance 公开历史行情 + OKX 交叉核验".into(),
+        (true, false) => "Binance 公开历史行情".into(),
+        (false, true) => "OKX 公开历史行情".into(),
+        (false, false) => instruments.join(" + "),
+    }
+}
+
+fn provider_active_name(provider: &str) -> &'static str {
+    match provider {
+        "okx" => "OKX",
+        _ => "Binance",
+    }
+}
+
+fn provider_zh_name(provider: &str) -> &'static str {
+    match provider {
+        "okx" => "欧易",
+        _ => "币安",
+    }
+}
+
+fn display_pair(instrument_id: &str) -> &str {
+    instrument_id
+        .split_once(':')
+        .map(|(_, pair)| pair)
+        .unwrap_or(instrument_id)
+}
+
+fn batch_weight(instrument_id: &str, timeframe: Timeframe) -> u64 {
+    let is_okx = instrument_id.starts_with("OKX:");
+    match (timeframe, is_okx) {
+        (Timeframe::D1, false) => 6,
+        (Timeframe::D1, true) => 4,
+        (Timeframe::H4, false) => 10,
+        (Timeframe::H4, true) => 15,
+        (Timeframe::H1, false) => 15,
+        (Timeframe::H1, true) => 50,
+    }
+}
+
+struct StageAccum {
+    timeframe: Timeframe,
+    total_batches: usize,
+    done_batches: usize,
+    failed_batches: usize,
+    up_to_date_batches: usize,
+    primary_bars_committed: Option<usize>,
+}
+
+/// In-memory progress reporter for `prepare_training_data` (zero SQLite lock contention).
+struct PrepareProgressTracker {
+    sink: Option<Arc<Mutex<JobProgressDto>>>,
+    state: JobProgressDto,
+    stage_accum: Vec<StageAccum>,
+    total_weight: u64,
+    completed_weight: u64,
+    current_batch_weight: u64,
+    committed_bars: usize,
+    max_percent: u8,
+}
+
+impl PrepareProgressTracker {
+    fn new(
+        sink: Option<Arc<Mutex<JobProgressDto>>>,
+        order: &[(String, Timeframe)],
+        instruments: &[String],
+        initial_ready: &HashMap<Timeframe, (usize, bool)>,
+    ) -> Self {
+        let source_label = source_label_for_instruments(instruments);
+        let mut stages = Vec::new();
+        let mut stage_accum = Vec::new();
+        for tf in Timeframe::ALL {
+            let tf_batches = order.iter().filter(|(_, t)| *t == tf).count();
+            if tf_batches == 0 {
+                continue;
+            }
+            let (existing_bars, already_ready) =
+                initial_ready.get(&tf).copied().unwrap_or((0, false));
+            stages.push(JobStageProgressDto {
+                key: tf.as_str().to_string(),
+                label: stage_label(tf).to_string(),
+                source_label: source_label.clone(),
+                active_source: String::new(),
+                status: "pending".to_string(),
+                completed_units: 0,
+                total_units: None,
+                bars_fetched: existing_bars,
+                ready_to_train: already_ready,
+            });
+            stage_accum.push(StageAccum {
+                timeframe: tf,
+                total_batches: tf_batches,
+                done_batches: 0,
+                failed_batches: 0,
+                up_to_date_batches: 0,
+                primary_bars_committed: already_ready.then_some(existing_bars),
+            });
+        }
+        let total_weight: u64 = order.iter().map(|(id, tf)| batch_weight(id, *tf)).sum();
+        let state = JobProgressDto {
+            phase: "初始化训练数据准备".into(),
+            records_prepared: 0,
+            records_published: 0,
+            detail: format!("正在检查历史数据覆盖（{source_label}）…"),
+            current_step: 0,
+            total_steps: order.len(),
+            percent: Some(0),
+            stages,
+        };
+        let tracker = Self {
+            sink,
+            state,
+            stage_accum,
+            total_weight,
+            completed_weight: 0,
+            current_batch_weight: 0,
+            committed_bars: 0,
+            max_percent: 0,
+        };
+        tracker.flush();
+        tracker
+    }
+
+    fn stage_index(&self, tf: Timeframe) -> Option<usize> {
+        self.stage_accum.iter().position(|s| s.timeframe == tf)
+    }
+
+    fn update_percent(&mut self, batch_fraction: f64) {
+        if self.total_weight == 0 {
+            self.state.percent = None;
+            return;
+        }
+        let f = batch_fraction.clamp(0.0, 1.0);
+        let weighted = (self.completed_weight as f64) + (self.current_batch_weight as f64) * f;
+        let raw = ((weighted / self.total_weight as f64) * 100.0).floor() as u8;
+        let clamped = raw.min(99).max(self.max_percent);
+        self.max_percent = clamped;
+        self.state.percent = Some(clamped);
+    }
+
+    fn flush(&self) {
+        if let Some(sink) = &self.sink {
+            let mut guard = sink.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = self.state.clone();
+        }
+    }
+
+    fn start_batch(&mut self, index: usize, instrument_id: &str, tf: Timeframe) {
+        let provider = if instrument_id.starts_with("OKX:") {
+            "okx"
+        } else {
+            "binance"
+        };
+        self.current_batch_weight = batch_weight(instrument_id, tf);
+        self.state.current_step = index + 1;
+        self.state.phase = format!(
+            "准备训练数据 {}/{} · {} · {}",
+            index + 1,
+            self.state.total_steps,
+            stage_label(tf),
+            provider_active_name(provider)
+        );
+        self.state.detail = format!(
+            "正在检查{} {} {} 历史数据水位线…",
+            provider_zh_name(provider),
+            display_pair(instrument_id),
+            timeframe_zh(tf)
+        );
+        self.state.records_prepared = self.committed_bars;
+        self.state.records_published = self.committed_bars;
+        if let Some(idx) = self.stage_index(tf) {
+            let stage = &mut self.state.stages[idx];
+            stage.status = "running".into();
+            stage.active_source = provider_active_name(provider).into();
+            stage.completed_units = 0;
+            stage.total_units = None;
+        }
+        self.update_percent(0.0);
+        self.flush();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_fetch_substep(
+        &mut self,
+        tf: Timeframe,
+        provider: &str,
+        detail: String,
+        completed_units: usize,
+        total_units: Option<usize>,
+        batch_bars_fetched: usize,
+        batch_fraction: f64,
+    ) {
+        self.state.detail = detail;
+        self.state.records_prepared = self.committed_bars + batch_bars_fetched;
+        self.state.records_published = self.committed_bars;
+        if let Some(idx) = self.stage_index(tf) {
+            let keep_primary_bars =
+                provider == "okx" && self.stage_accum[idx].primary_bars_committed.is_some();
+            let stage = &mut self.state.stages[idx];
+            stage.status = "running".into();
+            stage.active_source = provider_active_name(provider).into();
+            stage.completed_units = completed_units;
+            stage.total_units = total_units;
+            if !keep_primary_bars {
+                stage.bars_fetched = batch_bars_fetched;
+            }
+        }
+        self.update_percent(batch_fraction.clamp(0.0, 0.92));
+        self.flush();
+    }
+
+    fn start_commit(
+        &mut self,
+        instrument_id: &str,
+        tf: Timeframe,
+        provider: &str,
+        batch_bars: usize,
+    ) {
+        let pair = display_pair(instrument_id);
+        let tf_zh = timeframe_zh(tf);
+        self.state.detail = if provider == "okx" {
+            format!("正在交叉核验并写入本地数据库：欧易 {pair} {tf_zh}（{batch_bars} 根）…")
+        } else {
+            format!("正在校验并写入本地数据库：币安 {pair} {tf_zh}（{batch_bars} 根）…")
+        };
+        self.state.records_prepared = self.committed_bars + batch_bars;
+        self.state.records_published = self.committed_bars;
+        self.update_percent(0.95);
+        self.flush();
+    }
+
+    fn finish_batch(
+        &mut self,
+        instrument_id: &str,
+        tf: Timeframe,
+        status: &str,
+        bars_committed: usize,
+    ) {
+        let is_primary = !instrument_id.starts_with("OKX:");
+        let provider = if is_primary { "binance" } else { "okx" };
+        self.completed_weight += self.current_batch_weight;
+        self.current_batch_weight = 0;
+        if status == "published" {
+            self.committed_bars += bars_committed;
+        }
+        self.state.records_prepared = self.committed_bars;
+        self.state.records_published = self.committed_bars;
+        if let Some(idx) = self.stage_index(tf) {
+            let accum = &mut self.stage_accum[idx];
+            let stage = &mut self.state.stages[idx];
+            accum.done_batches += 1;
+            match status {
+                "published" => {
+                    if is_primary || accum.total_batches == 1 {
+                        stage.ready_to_train = true;
+                        stage.bars_fetched = stage.bars_fetched.max(bars_committed);
+                        accum.primary_bars_committed = Some(stage.bars_fetched);
+                        self.state.detail = format!(
+                            "{} 主源已入库（{} 根），现在即可开始 {} 训练",
+                            stage_label(tf),
+                            bars_committed,
+                            tf.as_str()
+                        );
+                    } else {
+                        self.state.detail = format!(
+                            "{} 欧易交叉核验已完成（{} 根）",
+                            stage_label(tf),
+                            bars_committed
+                        );
+                    }
+                }
+                "up_to_date" => {
+                    accum.up_to_date_batches += 1;
+                    if is_primary || accum.total_batches == 1 {
+                        stage.ready_to_train = true;
+                        accum.primary_bars_committed = Some(stage.bars_fetched);
+                    }
+                    self.state.detail = format!(
+                        "{} {} 已是最新，无需重复下载",
+                        stage_label(tf),
+                        provider_zh_name(provider)
+                    );
+                }
+                "failed" => {
+                    accum.failed_batches += 1;
+                    stage.status = "failed".into();
+                    self.state.detail = format!(
+                        "{} {} 批次失败，已保留已完成批次",
+                        stage_label(tf),
+                        provider_zh_name(provider)
+                    );
+                }
+                _ => {}
+            }
+            if accum.done_batches >= accum.total_batches {
+                stage.active_source.clear();
+                if accum.failed_batches > 0 {
+                    stage.status = "failed".into();
+                } else if accum.up_to_date_batches == accum.total_batches {
+                    stage.status = "up_to_date".into();
+                } else {
+                    stage.status = "done".into();
+                    if let Some(total) = stage.total_units {
+                        stage.completed_units = total;
+                    }
+                }
+            }
+        }
+        self.update_percent(0.0);
+        self.flush();
+    }
+
+    fn mark_cancelled(&mut self, current_tf: Option<Timeframe>, timed_out: bool) {
+        for stage in &mut self.state.stages {
+            if stage.status == "running"
+                || (current_tf.is_some_and(|tf| stage.key == tf.as_str())
+                    && stage.status == "pending")
+            {
+                stage.status = "cancelled".into();
+                stage.active_source.clear();
+            }
+        }
+        self.state.phase = if timed_out {
+            "训练数据准备超时"
+        } else {
+            "训练数据准备已中止"
+        }
+        .into();
+        self.state.detail = if timed_out {
+            "准备任务已超过时间上限，已完成的批次已保留，可重试继续"
+        } else {
+            "已取消训练数据准备，已完成的批次已保留，下次将从水位线续传"
+        }
+        .into();
+        self.state.records_prepared = self.committed_bars;
+        self.state.records_published = self.committed_bars;
+        self.state.percent = Some(self.max_percent.min(99));
+        self.flush();
+    }
+
+    fn finish_all(&mut self, failed: usize, published_versions: usize) {
+        self.state.records_prepared = self.committed_bars;
+        self.state.records_published = self.committed_bars;
+        if failed == 0 {
+            self.state.phase = "训练数据已就绪".into();
+            self.state.detail = if published_versions == 0 {
+                "比特币历史训练数据已是最新，可直接开始练习".into()
+            } else {
+                format!(
+                    "全部训练数据已准备完成（本次入库 {} 根，共发布 {} 批）",
+                    self.committed_bars, published_versions
+                )
+            };
+            // Cap at 99 here; `JobController` promotes `percent` to 100 atomically with `JobState::Succeeded`.
+            self.max_percent = self.max_percent.max(99);
+            self.state.percent = Some(99);
+        } else {
+            self.state.phase = format!("{failed} 批未完成，可重试");
+            self.state.detail = format!(
+                "有 {failed} 个数据批次未完成（已发布 {published_versions} 批保留），点击重试将从断点续传"
+            );
+            self.state.percent = Some(self.max_percent.min(99));
+        }
+        self.flush();
+    }
+}
+
+type ArchiveFetchTaskOutput = (
+    usize,
+    NaiveDate,
+    Result<(Vec<BarRecord>, Vec<u8>, String), delta_data::ProviderError>,
+);
+
+enum ArchiveMonthResult {
+    Found {
+        page: Vec<BarRecord>,
+        bytes: Vec<u8>,
+        checksum: String,
+    },
+    NotFound404,
+    Err(delta_data::ProviderError),
 }
 
 impl AppService {
@@ -183,13 +591,46 @@ impl AppService {
         )
     }
 
-    fn prepare_progress(&self, phase: String, prepared: usize, published: usize) {
-        if let Some((_, _, _, progress)) = &self.sync_control {
-            let mut progress = progress.lock().unwrap();
-            progress.phase = phase;
-            progress.records_prepared = prepared;
-            progress.records_published = published;
+    fn is_sync_timed_out(&self) -> bool {
+        self.sync_control
+            .as_ref()
+            .is_some_and(|(_, deadline, _, _)| Instant::now() >= *deadline)
+    }
+
+    fn existing_timeframe_readiness(
+        &self,
+        instruments: &[String],
+    ) -> HashMap<Timeframe, (usize, bool)> {
+        let mut out = HashMap::new();
+        let primary_id = instruments
+            .iter()
+            .find(|id| id.starts_with("BINANCE:"))
+            .or_else(|| instruments.first())
+            .map(String::as_str);
+        let Some(primary_id) = primary_id else {
+            return out;
+        };
+        let version: Option<i64> = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT MAX(version_num) FROM dataset_publication",
+                [],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        let Some(v) = version else {
+            return out;
+        };
+        for tf in Timeframe::ALL {
+            if let Ok((count, _, _)) = self.store.training_bar_coverage(primary_id, tf.as_str(), v)
+            {
+                let bars = usize::try_from(count).unwrap_or(0);
+                out.insert(tf, (bars, bars >= 430));
+            }
         }
+        out
     }
 
     /// Prepare every requested (instrument, timeframe) batch in dependency order: primary
@@ -248,22 +689,25 @@ impl AppService {
             failed: 0,
             elapsed_ms: 0,
         };
-        let total = order.len();
+        let progress_sink = self
+            .sync_control
+            .as_ref()
+            .map(|(_, _, _, progress)| Arc::clone(progress));
+        let initial_ready = self.existing_timeframe_readiness(&request.instruments);
+        let mut tracker = PrepareProgressTracker::new(
+            progress_sink,
+            &order,
+            &request.instruments,
+            &initial_ready,
+        );
+
         for (index, (id, tf)) in order.into_iter().enumerate() {
             if let Err(error) = self.check_sync_control() {
-                self.prepare_progress(
-                    "训练数据准备已中止".into(),
-                    summary.batches.iter().map(|b| b.bars_committed).sum(),
-                    summary.published_versions.len(),
-                );
+                tracker.mark_cancelled(Some(tf), self.is_sync_timed_out());
                 return Err(error);
             }
             let at = Instant::now();
-            self.prepare_progress(
-                format!("准备训练数据 {}/{} · {id} {tf}", index + 1, total),
-                summary.batches.iter().map(|b| b.bars_committed).sum(),
-                summary.published_versions.len(),
-            );
+            tracker.start_batch(index, &id, tf);
             let mut batch = TrainingDataBatchDto {
                 instrument_id: id.clone(),
                 timeframe: tf,
@@ -282,19 +726,28 @@ impl AppService {
                 elapsed_ms: 0,
                 error: None,
             };
-            match self.prepare_one_batch(&client, request, &registry, &id, tf, &mut batch) {
+            match self.prepare_one_batch(
+                &client,
+                request,
+                &registry,
+                &id,
+                tf,
+                &mut batch,
+                &mut tracker,
+            ) {
                 Ok(()) => {
                     if let Some(v) = batch.dataset_version {
                         summary.published_versions.push(v);
                     }
+                    tracker.finish_batch(&id, tf, &batch.status, batch.bars_committed);
                 }
                 Err(error) => {
-                    if matches!(error.code.as_str(), "sync_cancelled" | "sync_timed_out") {
-                        self.prepare_progress(
-                            "训练数据准备已中止".into(),
-                            summary.batches.iter().map(|b| b.bars_committed).sum(),
-                            summary.published_versions.len(),
-                        );
+                    let cancelled =
+                        matches!(error.code.as_str(), "sync_cancelled" | "sync_timed_out")
+                            || self.check_sync_control().is_err();
+                    if cancelled {
+                        let timed_out = error.code == "sync_timed_out" || self.is_sync_timed_out();
+                        tracker.mark_cancelled(Some(tf), timed_out);
                         return Err(error);
                     }
                     batch.status = "failed".into();
@@ -302,21 +755,14 @@ impl AppService {
                     batch.bars_committed = 0;
                     batch.error = Some(error);
                     summary.failed += 1;
+                    tracker.finish_batch(&id, tf, "failed", 0);
                 }
             }
             batch.elapsed_ms = at.elapsed().as_millis();
             summary.batches.push(batch);
         }
         summary.elapsed_ms = started.elapsed().as_millis();
-        self.prepare_progress(
-            if summary.failed == 0 {
-                "训练数据已就绪".into()
-            } else {
-                format!("{} 批未完成，可重试", summary.failed)
-            },
-            summary.batches.iter().map(|b| b.bars_committed).sum(),
-            summary.published_versions.len(),
-        );
+        tracker.finish_all(summary.failed, summary.published_versions.len());
         Ok(summary)
     }
 
@@ -325,6 +771,7 @@ impl AppService {
     /// quality and publication) inside one savepoint. Holding it across minutes of downloads
     /// made every other write (start a run, advance a bar, transfer) fail with
     /// `database is locked` while preparation ran.
+    #[allow(clippy::too_many_arguments)]
     fn prepare_one_batch(
         &mut self,
         client: &reqwest::Client,
@@ -333,13 +780,27 @@ impl AppService {
         instrument_id: &str,
         timeframe: Timeframe,
         batch: &mut TrainingDataBatchDto,
+        tracker: &mut PrepareProgressTracker,
     ) -> Result<(), ErrorEnvelope> {
-        let Some(fetched) =
-            self.fetch_training_batch(client, request, registry, instrument_id, timeframe, batch)?
+        let Some(fetched) = self.fetch_training_batch(
+            client,
+            request,
+            registry,
+            instrument_id,
+            timeframe,
+            batch,
+            tracker,
+        )?
         else {
             batch.status = "up_to_date".into();
             return Ok(());
         };
+        tracker.start_commit(
+            instrument_id,
+            timeframe,
+            fetched.provider,
+            fetched.bars.len(),
+        );
         self.store
             .conn()
             .execute_batch("SAVEPOINT training_batch")
@@ -351,7 +812,9 @@ impl AppService {
             .sync_control
             .as_ref()
             .map(|(_, _, state, _)| Arc::clone(state));
-        let _guard = state.as_ref().map(|state| state.lock().unwrap());
+        let _guard = state
+            .as_ref()
+            .map(|state| state.lock().unwrap_or_else(|e| e.into_inner()));
         if result.is_ok() {
             if let Err(error) = self.check_sync_control() {
                 result = Err(error);
@@ -370,7 +833,235 @@ impl AppService {
         result.map(|_| ())
     }
 
+    /// Bounded concurrent download of immutable Binance monthly archives (Issue #30).
+    /// Preserves exact chronological ordering, SHA-256 verification, 404 stop semantics,
+    /// and 20 ms cancellation responsiveness.
+    #[allow(clippy::too_many_arguments)]
+    fn fetch_binance_archives_concurrent(
+        &self,
+        client: &reqwest::Client,
+        provider: &BinanceSpotProvider,
+        instrument_id: &str,
+        symbol: &str,
+        months: &[NaiveDate],
+        listing_month: NaiveDate,
+        fetch_from: DateTime<Utc>,
+        version: i64,
+        timeframe: Timeframe,
+        batch: &mut TrainingDataBatchDto,
+        bars: &mut Vec<BarRecord>,
+        raw_payloads: &mut Vec<RawTrainingPayload>,
+        rest_start: &mut DateTime<Utc>,
+        tracker: &mut PrepareProgressTracker,
+    ) -> Result<(), ErrorEnvelope> {
+        if months.is_empty() {
+            return Ok(());
+        }
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Err(ErrorEnvelope::new(
+                "network_unavailable",
+                "async runtime unavailable in read-only snapshot",
+                false,
+            ));
+        };
+        let cancel_and_deadline = self
+            .sync_control
+            .as_ref()
+            .map(|(cancel, deadline, _, _)| (Arc::clone(cancel), *deadline));
+        let total_months = months.len();
+        let pair = display_pair(instrument_id).to_string();
+        let tf_zh = timeframe_zh(timeframe);
+        tracker.update_fetch_substep(
+            timeframe,
+            "binance",
+            format!("正在下载币安 {pair} {tf_zh}历史归档 (0/{total_months} 月)…"),
+            0,
+            Some(total_months),
+            0,
+            0.0,
+        );
+
+        let outcomes = runtime.block_on(async {
+            let mut outcomes: Vec<Option<ArchiveMonthResult>> =
+                (0..total_months).map(|_| None).collect();
+            let mut next_idx: usize = 0;
+            let mut completed_count: usize = 0;
+            let mut live_bars: usize = 0;
+            let mut first_stop_404: Option<usize> = None;
+            let mut first_err_idx: Option<usize> = None;
+            let mut join_set: tokio::task::JoinSet<ArchiveFetchTaskOutput> =
+                tokio::task::JoinSet::new();
+
+            let spawn_one = |set: &mut tokio::task::JoinSet<_>, idx: usize| {
+                let m = months[idx];
+                let p_c = provider.clone();
+                let client_c = client.clone();
+                let inst_c = instrument_id.to_string();
+                let sym_c = symbol.to_string();
+                set.spawn(async move {
+                    let res = p_c
+                        .fetch_monthly_archive_tf(&client_c, &inst_c, &sym_c, m, version, timeframe)
+                        .await;
+                    (idx, m, res)
+                });
+            };
+
+            while next_idx < total_months && join_set.len() < ARCHIVE_DOWNLOAD_CONCURRENCY {
+                if let Some((ref cancel, deadline)) = cancel_and_deadline {
+                    if cancel.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                        let timed_out = Instant::now() >= deadline;
+                        join_set.abort_all();
+                        return Err(ErrorEnvelope::new(
+                            if timed_out {
+                                "sync_timed_out"
+                            } else {
+                                "sync_cancelled"
+                            },
+                            "sync cancelled before publication; no version committed",
+                            true,
+                        ));
+                    }
+                }
+                spawn_one(&mut join_set, next_idx);
+                next_idx += 1;
+            }
+
+            while !join_set.is_empty() {
+                if let Some((ref cancel, deadline)) = cancel_and_deadline {
+                    if cancel.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                        let timed_out = Instant::now() >= deadline;
+                        join_set.abort_all();
+                        return Err(ErrorEnvelope::new(
+                            if timed_out {
+                                "sync_timed_out"
+                            } else {
+                                "sync_cancelled"
+                            },
+                            "sync cancelled before publication; no version committed",
+                            true,
+                        ));
+                    }
+                }
+                let next_done = tokio::select! {
+                    res = join_set.join_next() => res,
+                    _ = tokio::time::sleep(Duration::from_millis(20)) => continue,
+                };
+                let Some(joined) = next_done else {
+                    break;
+                };
+                let (idx, m, res) = match joined {
+                    Ok(tuple) => tuple,
+                    Err(join_err) => {
+                        join_set.abort_all();
+                        return Err(ErrorEnvelope::new(
+                            "provider_failed",
+                            format!("archive download task failed: {join_err}"),
+                            true,
+                        ));
+                    }
+                };
+                completed_count += 1;
+                match res {
+                    Ok((page, bytes, checksum)) => {
+                        live_bars += page.len();
+                        outcomes[idx] = Some(ArchiveMonthResult::Found {
+                            page,
+                            bytes,
+                            checksum,
+                        });
+                        let frac = (completed_count as f64 / total_months as f64) * 0.85;
+                        tracker.update_fetch_substep(
+                            timeframe,
+                            "binance",
+                            format!(
+                                "正在下载币安 {pair} {tf_zh}历史归档 ({}/{} 月 · {})",
+                                completed_count.min(total_months),
+                                total_months,
+                                m.format("%Y-%m")
+                            ),
+                            completed_count.min(total_months),
+                            Some(total_months),
+                            live_bars,
+                            frac,
+                        );
+                    }
+                    Err(delta_data::ProviderError::Http {
+                        status: Some(404), ..
+                    }) => {
+                        outcomes[idx] = Some(ArchiveMonthResult::NotFound404);
+                        if m >= listing_month {
+                            first_stop_404 = Some(first_stop_404.map_or(idx, |prev| prev.min(idx)));
+                            next_idx = total_months;
+                        }
+                    }
+                    Err(err) => {
+                        outcomes[idx] = Some(ArchiveMonthResult::Err(err));
+                        first_err_idx = Some(first_err_idx.map_or(idx, |prev| prev.min(idx)));
+                        next_idx = total_months;
+                    }
+                }
+
+                let early_limit = match (first_stop_404, first_err_idx) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                if let Some(limit) = early_limit {
+                    if (0..limit).all(|i| outcomes[i].is_some()) {
+                        join_set.abort_all();
+                        break;
+                    }
+                } else if next_idx < total_months && join_set.len() < ARCHIVE_DOWNLOAD_CONCURRENCY {
+                    spawn_one(&mut join_set, next_idx);
+                    next_idx += 1;
+                }
+            }
+            Ok(outcomes)
+        })?;
+
+        for (idx, outcome) in outcomes.into_iter().enumerate() {
+            let month = months[idx];
+            let next_month = month.checked_add_months(chrono::Months::new(1)).unwrap();
+            match outcome {
+                Some(ArchiveMonthResult::Found {
+                    page,
+                    bytes,
+                    checksum,
+                }) => {
+                    raw_payloads.push(RawTrainingPayload::Bytes {
+                        provider: "binance-archive",
+                        content_type: "application/zip",
+                        body: bytes,
+                    });
+                    raw_payloads.push(RawTrainingPayload::Text {
+                        provider: "binance-archive",
+                        content_type: "text/plain",
+                        body: checksum,
+                    });
+                    bars.extend(page);
+                    batch.archive_months += 1;
+                    *rest_start = at_midnight(next_month).max(fetch_from);
+                }
+                Some(ArchiveMonthResult::NotFound404) => {
+                    // Pre-listing months return 404 before archives begin; advance to next month
+                    // instead of falling back to slow REST pagination across the whole history.
+                    if bars.is_empty() && month < listing_month {
+                        *rest_start = at_midnight(next_month).max(fetch_from);
+                        continue;
+                    }
+                    // Not (yet) published: the REST mirror covers the rest.
+                    break;
+                }
+                Some(ArchiveMonthResult::Err(error)) => return Err(provider_error(error)),
+                None => break,
+            }
+        }
+        Ok(())
+    }
+
     /// Fetch phase (no library writes): `Ok(None)` when the batch is already up to date.
+    #[allow(clippy::too_many_arguments)]
     fn fetch_training_batch(
         &self,
         client: &reqwest::Client,
@@ -379,6 +1070,7 @@ impl AppService {
         instrument_id: &str,
         timeframe: Timeframe,
         batch: &mut TrainingDataBatchDto,
+        tracker: &mut PrepareProgressTracker,
     ) -> Result<Option<FetchedTrainingBatch>, ErrorEnvelope> {
         let inst = &registry.instruments[instrument_id];
         let provider = if inst.venue == "OKX" {
@@ -463,6 +1155,8 @@ impl AppService {
         };
         let mut bars: Vec<BarRecord> = Vec::new();
         let endpoint;
+        let pair = display_pair(instrument_id).to_string();
+        let tf_zh = timeframe_zh(timeframe);
         if provider == "binance" {
             let mut p = BinanceSpotProvider::default();
             p.rest_base_url = resolve_base("binance", p.rest_base_url)?;
@@ -480,51 +1174,38 @@ impl AppService {
             let mut rest_start = fetch_from;
             // Archives for complete months on a first preparation or backfill (immutable, checksummed).
             if watermark.is_none() || needs_backfill {
+                let mut months = Vec::new();
                 let mut month = month_start(fetch_from.date_naive());
                 while month < current_month {
-                    self.check_sync_control()?;
-                    match self.sync_await(p.fetch_monthly_archive_tf(
-                        client,
-                        instrument_id,
-                        &symbol,
-                        month,
-                        version,
-                        timeframe,
-                    )) {
-                        Ok((page, bytes, checksum)) => {
-                            raw_payloads.push(RawTrainingPayload::Bytes {
-                                provider: "binance-archive",
-                                content_type: "application/zip",
-                                body: bytes,
-                            });
-                            raw_payloads.push(RawTrainingPayload::Text {
-                                provider: "binance-archive",
-                                content_type: "text/plain",
-                                body: checksum,
-                            });
-                            bars.extend(page);
-                            batch.archive_months += 1;
-                            month = month.checked_add_months(chrono::Months::new(1)).unwrap();
-                            rest_start = at_midnight(month).max(fetch_from);
-                        }
-                        Err(delta_data::ProviderError::Http {
-                            status: Some(404), ..
-                        }) => {
-                            // Pre-listing months return 404 before archives begin; advance to next month
-                            // instead of falling back to slow REST pagination across the whole history.
-                            if bars.is_empty() && month < listing_month {
-                                month = month.checked_add_months(chrono::Months::new(1)).unwrap();
-                                rest_start = at_midnight(month).max(fetch_from);
-                                continue;
-                            }
-                            // Not (yet) published: the REST mirror covers the rest.
-                            break;
-                        }
-                        Err(error) => return Err(provider_error(error)),
-                    }
+                    months.push(month);
+                    month = month.checked_add_months(chrono::Months::new(1)).unwrap();
                 }
+                self.fetch_binance_archives_concurrent(
+                    client,
+                    &p,
+                    instrument_id,
+                    &symbol,
+                    &months,
+                    listing_month,
+                    fetch_from,
+                    version,
+                    timeframe,
+                    batch,
+                    &mut bars,
+                    &mut raw_payloads,
+                    &mut rest_start,
+                    tracker,
+                )?;
             }
+            let archive_months_done = batch.archive_months;
             let mut cursor = rest_start.timestamp_millis();
+            let rest_span_ms = (newest_final_open.timestamp_millis() - cursor).max(0);
+            let page_ms = 1000i64.saturating_mul(timeframe.millis()).max(1);
+            let est_rest_pages = if cursor > newest_final_open.timestamp_millis() {
+                0
+            } else {
+                (rest_span_ms / page_ms) as usize + 1
+            };
             loop {
                 self.check_sync_control()?;
                 if cursor > newest_final_open.timestamp_millis() {
@@ -569,6 +1250,38 @@ impl AppService {
                     ));
                 }
                 bars.extend(page);
+                let shown_rest_total = est_rest_pages.max(batch.rest_pages);
+                let done_units = archive_months_done + batch.rest_pages;
+                let total_units = archive_months_done + shown_rest_total;
+                let rest_ratio = batch.rest_pages as f64 / shown_rest_total.max(1) as f64;
+                let frac = if archive_months_done > 0 {
+                    0.85 + 0.07 * rest_ratio
+                } else {
+                    0.90 * rest_ratio
+                };
+                let detail = if archive_months_done > 0 {
+                    format!(
+                        "正在拉取币安 {pair} {tf_zh}最新行情 (第 {} 页 · 已获取 {} 根)",
+                        batch.rest_pages,
+                        bars.len()
+                    )
+                } else {
+                    format!(
+                        "正在增量拉取币安 {pair} {tf_zh}行情 (第 {}/{} 页 · 已获取 {} 根)",
+                        batch.rest_pages,
+                        shown_rest_total,
+                        bars.len()
+                    )
+                };
+                tracker.update_fetch_substep(
+                    timeframe,
+                    provider,
+                    detail,
+                    done_units,
+                    Some(total_units),
+                    bars.len(),
+                    frac,
+                );
                 if raw_opens.len() < 1000 {
                     break;
                 }
@@ -582,6 +1295,19 @@ impl AppService {
             let symbol = registry
                 .external_symbol_for("okx", instrument_id)
                 .ok_or_else(|| ErrorEnvelope::new("unknown_symbol", instrument_id, false))?;
+            let span_ms =
+                (newest_final_open.timestamp_millis() - fetch_from.timestamp_millis()).max(1);
+            let page_ms = 100i64.saturating_mul(timeframe.millis()).max(1);
+            let est_okx_pages = ((span_ms / page_ms) as usize + 1).max(1);
+            tracker.update_fetch_substep(
+                timeframe,
+                provider,
+                format!("正在拉取欧易 {pair} {tf_zh}历史核验 (第 0/{est_okx_pages} 页)…"),
+                0,
+                Some(est_okx_pages),
+                0,
+                0.0,
+            );
             let mut cursor_ms: Option<i64> = None;
             loop {
                 self.check_sync_control()?;
@@ -627,6 +1353,23 @@ impl AppService {
                     ));
                 }
                 bars.extend(page);
+                let covered_ms = (newest_final_open.timestamp_millis() - oldest).clamp(0, span_ms);
+                let time_frac = (covered_ms as f64 / span_ms as f64).clamp(0.0, 1.0);
+                let shown_total = est_okx_pages.max(batch.rest_pages);
+                tracker.update_fetch_substep(
+                    timeframe,
+                    provider,
+                    format!(
+                        "正在拉取欧易 {pair} {tf_zh}历史核验 (第 {}/{} 页 · 已获取 {} 根)",
+                        batch.rest_pages,
+                        shown_total,
+                        bars.len()
+                    ),
+                    batch.rest_pages,
+                    Some(shown_total),
+                    bars.len(),
+                    time_frac * 0.90,
+                );
                 if oldest <= fetch_from.timestamp_millis() {
                     break;
                 }
