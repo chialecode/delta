@@ -1,22 +1,21 @@
-DELTA - Third-Party Open Source Software Notices (M3 v1.0)
-==========================================================
+DELTA - Third-Party Open Source Software Notices
+================================================
 
-DELTA is licensed under the Apache License, Version 2.0 (see LICENSE).
+DELTA is licensed under the MIT License (see LICENSE).
 The M2 machine-readable per-package license inventory (885 packages) is tracked in:
 - docs/evidence/2026-11-08-dependency-licenses.json
 - docs/evidence/2026-11-08-dependency-licenses.md
-M3 adds 12 resolved packages (including ed25519-dalek, curve25519-dalek, semver,
-winresource and getrandom 0.3) and removes `keyring` together with the older
-windows-sys 0.60.2 it pulled in (credentials are DPAPI-encrypted files, D-32); the
-current graph from `cargo metadata --locked --format-version 1` has 6 workspace
-packages + 895 resolved third-party dependency packages (Cargo.lock SHA-256, LF:
-b9031453fe66de57a9e49f90de4efeec5e31680c067888346c9a2746a77e1a01). Every package build regenerates and bundles the complete
-inventory, so the third-party-licenses/ directory of each installer is authoritative.
+The current graph from `cargo metadata --locked --format-version 1` has 6 workspace
+packages + 892 resolved third-party dependency packages (Cargo.lock SHA-256, LF:
+5d2ca2ff7142f715a852bdada8d16aae58c71ef686c5dd4e614d9184767bc351). Every package
+build regenerates and bundles the complete inventory via
+`scripts/collect_third_party_licenses.py`, so the `third-party-licenses/` directory
+of each installer/package is authoritative.
 
-1. Summary of Selected License Branches (895 Packages)
+1. Summary of Selected License Branches (892 Packages)
 ------------------------------------------------------
-- MIT: 783 packages
-- Apache-2.0: 56 packages
+- MIT: 779 packages
+- Apache-2.0: 57 packages (see Section 6 for full Apache-2.0 license text)
 - Unicode-3.0: 22 packages
 - BSD-3-Clause: 11 packages
 - ISC: 5 packages
@@ -25,7 +24,7 @@ inventory, so the third-party-licenses/ directory of each installer is authorita
 - Zlib: 3 packages
 - 0BSD: 2 packages
 - CC0-1.0: 2 packages
-- MIT AND Unicode-3.0: 1 package (`unicode-ident`)
+- MIT AND Unicode-3.0: 1 package (`unicode-ident` v1.0.27)
 - MIT AND BSD-3-Clause: 1 package (`encoding_rs` v0.8.44)
 - MIT AND NCSA: 1 package (`libfuzzer-sys` v0.4.13)
 - Apache-2.0 AND ISC: 1 package (`ring` v0.17.14)
@@ -33,9 +32,9 @@ inventory, so the third-party-licenses/ directory of each installer is authorita
 Each distributed package includes third-party-licenses/ with per-package
 ATTRIBUTION.json, all original notices found in the locked source, and texts
 for every selected AND obligation. OR selection does not discard AND terms.
-48 of 885 packages use a labelled fallback: pinned SPDX standard license text
-plus a complete locked source archive. This is not a claim that all 885 original
-package license texts were found. SPDX license-list-data v3.28.0 is pinned to
+Packages without an original license file in the locked crate use a labelled
+fallback: pinned SPDX standard license text plus a complete locked source
+archive. SPDX license-list-data v3.28.0 is pinned to
 c4a7237ec8f4654e867546f9f409749300f1bf4c; text and source SHA-256 values,
 upstream commit identities and fallback flags are recorded in the inventory.
 
@@ -62,16 +61,23 @@ and crates.io archives listed above.
 3. Key Direct & Transitive Runtime Dependencies
 -----------------------------------------------
 - `gpui-kit` v0.9.0 / `gpui-pre` v0.3.11 (Apache-2.0) — Copyright Longbridge / Zed Industries
+- `ring` v0.17.14 (Apache-2.0 AND ISC) — Copyright Brian Smith / BoringSSL Contributors
 - `eventsource-stream` v0.2.3 (MIT OR Apache-2.0, MIT selected) — Copyright eventsource-stream Contributors
-- `rusqlite` v0.41.1 (MIT) & bundled SQLite (Public Domain, https://www.sqlite.org/copyright.html)
+- `rusqlite` v0.43.0 (MIT) & bundled SQLite (Public Domain, https://www.sqlite.org/copyright.html)
 - `reqwest` v0.13.5 (MIT OR Apache-2.0, MIT selected) — Copyright Sean McArthur
 - `tokio` v1.54.1 (MIT) — Copyright Tokio Contributors
 - `rust_decimal` v1.43.0 (MIT) — Copyright Paul Mason
 - `chrono` v0.4.45 (MIT OR Apache-2.0, MIT selected) & `chrono-tz` v0.10.4 (MIT OR Apache-2.0, MIT selected)
-- `pulldown-cmark` v0.13.0 (MIT) — Copyright Google Inc. & Raph Levien
 
-Installer: NSIS (Nullsoft Scriptable Install System)
-----------------------------------------------------
+4. Copied Third-Party Test Data
+-------------------------------
+- `tests/fixtures/calendar/xnys_1990_2023.csv` (unmodified test fixture only; not linked into runtime binaries)
+  - Upstream: https://github.com/gerrymanoim/exchange_calendars (`tests/resources/xnys.csv`)
+  - Copyright: Copyright 2018 Quantopian, Inc.
+  - License: Apache-2.0 (verbatim upstream LICENSE retained at `tests/fixtures/calendar/LICENSE-exchange_calendars` and reproduced in Section 6 below; upstream repository has no `NOTICE` file)
+
+5. Installer: NSIS (Nullsoft Scriptable Install System)
+-------------------------------------------------------
 DELTA installers (`*-setup-*-x64.exe`) are built with NSIS 3.13
 (https://nsis.sourceforge.io/) and contain its installer stub, its System and
 nsExec plug-ins and its zlib compression module, Copyright (C) 1999-2026
@@ -94,3 +100,191 @@ Contributors. These parts are licensed under the zlib/libpng license:
   3. This notice may not be removed or altered from any source distribution.
 
 The installers do not use NSIS's LZMA (CPL-1.0) or bzip2 compression modules.
+
+6. Full Text of the Apache License, Version 2.0 (for Third-Party Components)
+----------------------------------------------------------------------------
+Because DELTA itself is licensed under the MIT License (see LICENSE), the full
+text of the Apache License, Version 2.0 is reproduced verbatim below for all
+compiled/bundled Apache-2.0 third-party dependencies (57 Apache-2.0 crates
+including `gpui-kit` / `gpui-pre`, plus `ring` under `Apache-2.0 AND ISC`) and
+the copied Apache-2.0 test fixture (`tests/fixtures/calendar/xnys_1990_2023.csv`).
+None of these Apache-2.0 crates or upstream repositories ship a `NOTICE` file;
+any original `LICENSE*` or `NOTICE*` files in locked dependencies are also
+automatically collected into `third-party-licenses/` by every package build.
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
