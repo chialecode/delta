@@ -229,7 +229,15 @@ pub(super) fn run_verify_stage_m2(
         }
         let notices_text = fs::read_to_string(root.join("THIRD-PARTY-NOTICES.txt"))
             .map_err(|e| failure("notices_missing", e))?;
-        for required_notice in ["dwrote", "option-ext", "cbindgen", "MPL-2.0"] {
+        for required_notice in [
+            "dwrote",
+            "option-ext",
+            "cbindgen",
+            "MPL-2.0",
+            "Apache License",
+            "Version 2.0",
+            "exchange_calendars",
+        ] {
             if !notices_text.contains(required_notice) {
                 return Err(failure(
                     "notices_incomplete",

@@ -35,8 +35,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 开发与贡献",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；从文档治理基线重建后的 M1 开发闭环与门禁说明；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-01～20、D-38、D-42；M1 开发闭环与 issue 驱动流程，项目许可迁移至 MIT"
     },
     {
       "path": "LESSONS.md",
@@ -62,8 +62,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA",
-      "reviewed": "2026-11-29",
-      "basis": "M2 v1.0 B ready-for-review: final M2/M1 gates, real workflows, static-CRT packages and explicit product/manual limits；2026-11-24 D-38 流程统一；2026-11-27 D-40 快捷方式口径；2026-11-29 D-41 移除历史 v0.1.1 发布表述"
+      "reviewed": "2026-12-06",
+      "basis": "M2 v1.0 B ready-for-review；2026-11-24 D-38 流程统一；2026-11-27 D-40 快捷方式口径；2026-11-29 D-41 移除历史 v0.1.1 发布表述；2026-12-06 D-42 许可迁移至 MIT"
     },
     {
       "path": "REVIEW.md",
@@ -134,8 +134,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "已确认决定与设计默认值",
-      "reviewed": "2026-11-29",
-      "basis": "D-01～D-41 用户确认决定及 A-01～A-08 可逆设计默认值；2026-11-29 D-41 移除历史 v0.1.1 发布并改为每周 Release Build Check"
+      "reviewed": "2026-12-06",
+      "basis": "D-01～D-42 用户确认决定及 A-01～A-08 可逆设计默认值；2026-11-29 D-41 移除历史 v0.1.1 发布并改为每周 Release Build Check；2026-12-06 D-42 项目许可从 Apache-2.0 迁移至 MIT"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -332,8 +332,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "仓库地图",
-      "reviewed": "2026-11-29",
-      "basis": "M4 v1.0: sim/sim_report, m4_schema, training, training_ui, training_cmd and verify_m4 module ownership; Packager.toml removed；2026-11-24 D-38 流程统一；2026-11-29 D-41 同步发布状态与 release.py 说明"
+      "reviewed": "2026-12-06",
+      "basis": "M4 v1.0；D-38 流程统一；D-41 同步发布状态与 release.py 说明；D-42 同步 D-01～D-42 与 THIRD-PARTY-NOTICES.txt 说明"
     },
     {
       "path": "docs/engineering/delivery-plan.md",
@@ -476,8 +476,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M1 测试夹具来源、合成边界与许可证说明",
-      "reviewed": "2026-11-08",
-      "basis": "M1 v2.6 Agent B 复查：实际子集、schema 3、m1-ledger-3 与来源/验证边界；见阶段报告 F-01～F-13"
+      "reviewed": "2026-12-06",
+      "basis": "M1 v2.6 Agent B 复查；2026-12-06 D-42 随目录保留 exchange_calendars 上游 Apache-2.0 原文 LICENSE-exchange_calendars"
     },
     {
       "path": "docs/evidence/2026-11-08-ccxt-rust-poc.md",

@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import json
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -150,6 +151,56 @@ class LicenseAuditTests(unittest.TestCase):
                 list(pool.map(worker, range(24)))
             leftovers = [p.name for p in cache.iterdir() if p.name not in ("record.json", "text.txt")]
             self.assertEqual(leftovers, [])
+
+    def test_repository_mit_license_and_third_party_notices_consistency(self):
+        root = licenses.ROOT
+        license_bytes = (root / "LICENSE").read_bytes()
+        self.assertNotIn(b"\r", license_bytes)
+        license_text = license_bytes.decode("utf-8")
+        self.assertTrue(license_text.startswith("MIT License\n\nCopyright (c) 2026 ChialeCode\n"))
+        self.assertEqual(len(license_text.splitlines()), 21)
+        self.assertTrue(licenses.matches(license_bytes, "MIT"))
+
+        root_manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertEqual(root_manifest["workspace"]["package"]["license"], "MIT")
+        for member in root_manifest["workspace"]["members"]:
+            pkg = tomllib.loads((root / member / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+            pkg_license = pkg.get("license")
+            self.assertTrue(
+                pkg_license == "MIT" or pkg_license == {"workspace": True},
+                f"{member}/Cargo.toml has unexpected license metadata: {pkg_license!r}",
+            )
+
+        for rel in (
+            "crates/delta-cli/build.rs",
+            "crates/delta-desktop/build.rs",
+            "crates/delta-cli/installer/delta.nsi",
+        ):
+            text = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("Copyright (c) 2026 ChialeCode. MIT.", text, rel)
+            self.assertNotIn("Apache-2.0", text, rel)
+
+        notices_bytes = (root / "THIRD-PARTY-NOTICES.txt").read_bytes()
+        self.assertNotIn(b"\r", notices_bytes)
+        notices_text = notices_bytes.decode("utf-8")
+        self.assertIn("DELTA is licensed under the MIT License (see LICENSE).", notices_text)
+        for required in (
+            "dwrote",
+            "option-ext",
+            "cbindgen",
+            "MPL-2.0",
+            "NSIS 3.13",
+            "exchange_calendars",
+            "Apache License",
+            "Version 2.0, January 2004",
+            "END OF TERMS AND CONDITIONS",
+        ):
+            self.assertIn(required, notices_text)
+
+        fixture_license = (root / "tests/fixtures/calendar/LICENSE-exchange_calendars").read_bytes()
+        self.assertNotIn(b"\r", fixture_license)
+        self.assertTrue(licenses.matches(fixture_license, "Apache-2.0"))
+        self.assertIn(b"Copyright 2018 Quantopian, Inc.", fixture_license)
 
 
 if __name__ == "__main__":

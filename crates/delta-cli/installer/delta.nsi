@@ -88,7 +88,7 @@ VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "${DELTA_VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${DELTA_NUMERIC_VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "${DELTA_DISPLAY_NAME} Setup"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "CompanyName" "DELTA Contributors"
-VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (C) DELTA Contributors. Apache-2.0."
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (c) 2026 ChialeCode. MIT."
 
 ; Sets $8 to the first of this version's files that is already in $INSTDIR
 ; and cannot be opened for writing (held open by a running delta CLI, an
