@@ -6,7 +6,7 @@ the full `verify-stage` runs; those run once, when B hands over a whole stage
 docs check, `git diff --check`, `cargo fmt --check`, Python script unit tests when scripts/
 workflow/governance files changed, clippy on the crates changed since HEAD (or `--base <ref>`,
 plus workspace reverse dependents), and their tests (`--workspace` when shared files changed,
-when multi-crate dev-feature unification applies, or with --all). It writes no evidence.
+when workspace dev-feature unification applies, or with --all). It writes no evidence.
 Standard library only. Run from the repository root:
   python scripts/quick_gate.py [--all | --base <ref>]
   python scripts/quick_gate.py --ci-scope [--base <sha>]

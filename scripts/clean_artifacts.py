@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -205,21 +206,18 @@ def _unit_bucket(hash_items: list[tuple[str, str, float, Path]]) -> tuple[str, s
     """Return `(canonical_crate, unit_kind)` for all `deps/` files sharing one 16-hex hash.
 
     Cargo writes `lib<crate>-<hash>.rlib`/`.rmeta` alongside `<crate>-<hash>.d` (without `lib`),
-    so grouping by hash first keeps `.d` bound to its `.rlib`/`.rmeta` atomically. Separating
-    `rlib`, `rmeta` (clippy/check), `dll` (proc-macro), and `exe` (bin/test) prevents `clippy`
-    metadata builds from evicting active `build`/`test` artifacts.
+    so grouping by hash first keeps `.d` bound to its `.rlib`/`.rmeta` atomically. Deriving the
+    canonical crate name by stripping one `lib` prefix from `.rlib`/`.rmeta` stems avoids
+    double-stripping crates whose own name starts with `lib` (such as `libc` or `libsqlite3_sys`).
+    Separating `rlib`, `rmeta` (clippy/check), `dll` (proc-macro), and `exe` (bin/test) prevents
+    `clippy` metadata builds from evicting active `build`/`test` artifacts.
     """
     exts = {ext.lower() for _, ext, _, _ in hash_items if ext}
     stems = sorted({stem for stem, _, _, _ in hash_items})
-    has_lib_ext = bool(exts & {"rlib", "rmeta"})
-    canonical = stems[0]
-    if has_lib_ext:
-        for stem in stems:
-            if not stem.startswith("lib"):
-                canonical = stem
-                break
-        else:
-            canonical = canonical.removeprefix("lib")
+    lib_stems = sorted(
+        {stem for stem, ext, _, _ in hash_items if ext.lower() in {"rlib", "rmeta"}}
+    )
+    canonical = lib_stems[0].removeprefix("lib") if lib_stems else stems[0]
     if "exe" in exts:
         kind = "exe"
     elif "dll" in exts:
@@ -231,6 +229,16 @@ def _unit_bucket(hash_items: list[tuple[str, str, float, Path]]) -> tuple[str, s
     else:
         kind = "other"
     return canonical, kind
+
+
+def _parse_non_negative_days(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid days value: {raw!r}") from exc
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"--stale-deps-days must be a finite number >= 0, got {raw!r}")
+    return value
 
 
 def collect_stale_cargo_deps(
@@ -246,6 +254,9 @@ def collect_stale_cargo_deps(
     hash is always kept regardless of age, plus up to `keep_hashes` total hashes whose mtime is
     within `stale_days` of that bucket's newest hash.
     """
+    if not math.isfinite(stale_days) or stale_days < 0:
+        raise ValueError(f"stale_days must be a finite number >= 0, got {stale_days!r}")
+
     deps_dir = profile_dir / "deps"
     if not deps_dir.is_dir() or is_link_or_junction(deps_dir):
         return []
@@ -450,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cargo", action="store_true", help="also remove target/ entirely")
     parser.add_argument(
         "--stale-deps-days",
-        type=float,
+        type=_parse_non_negative_days,
         default=DEFAULT_STALE_DEPS_DAYS,
         help=(
             f"keep up to {DEFAULT_KEEP_DEPS_HASHES} recent hashes per crate stem within this "

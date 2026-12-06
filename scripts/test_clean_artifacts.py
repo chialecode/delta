@@ -220,6 +220,81 @@ class CleanArtifactsTests(unittest.TestCase):
                 removals_linked, _ = clean_artifacts.collect(False, root=root, cited="")
             self.assertEqual(removals_linked, [])
 
+    def test_stale_cargo_deps_handles_lib_prefixed_crates_without_double_stripping(self):
+        with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:
+            root = Path(tmp)
+            profile = root / "target" / "debug"
+            deps = profile / "deps"
+            fp = profile / ".fingerprint"
+            deps.mkdir(parents=True)
+            fp.mkdir(parents=True)
+
+            now = 1_800_000_000
+            old = now - 20 * 86400
+
+            # Active crate `c` (`libc-<h>.rlib` + `c-<h>.d`, old but sole variant: MUST stay).
+            c_h = "000000000000000c"
+            for name in (f"libc-{c_h}.rlib", f"c-{c_h}.d"):
+                p = deps / name
+                p.write_bytes(b"c")
+                os.utime(p, (old, old))
+            (fp / f"c-{c_h}").mkdir()
+
+            # Real crate `libc`: newest with `.d` + old without `.d` must land in same `('libc', 'rlib')`
+            # bucket and MUST NOT collide with crate `c`.
+            libc_new = "111111111111111c"
+            libc_old = "222222222222222c"
+            for name in (f"liblibc-{libc_new}.rlib", f"libc-{libc_new}.d"):
+                p = deps / name
+                p.write_bytes(b"n")
+                os.utime(p, (now, now))
+            (fp / f"libc-{libc_new}").mkdir()
+            old_libc_rlib = deps / f"liblibc-{libc_old}.rlib"
+            old_libc_rlib.write_bytes(b"o")
+            os.utime(old_libc_rlib, (old, old))
+            (fp / f"libc-{libc_old}").mkdir()
+
+            # Real crate `libsqlite3_sys`: newest + old with `.d` stay atomic in `('libsqlite3_sys', 'rlib')`.
+            sql_new = "3333333333333333"
+            sql_old = "4444444444444444"
+            for name in (f"liblibsqlite3_sys-{sql_new}.rlib", f"libsqlite3_sys-{sql_new}.d"):
+                p = deps / name
+                p.write_bytes(b"s")
+                os.utime(p, (now, now))
+            (fp / f"libsqlite3-sys-{sql_new}").mkdir()
+            for name in (f"liblibsqlite3_sys-{sql_old}.rlib", f"libsqlite3_sys-{sql_old}.d"):
+                p = deps / name
+                p.write_bytes(b"s")
+                os.utime(p, (old, old))
+            (fp / f"libsqlite3-sys-{sql_old}").mkdir()
+
+            removals, _ = clean_artifacts.collect(False, root=root, cited="", stale_deps_days=7)
+            removed_names = sorted(p.name for _, p in removals)
+            self.assertEqual(
+                removed_names,
+                sorted(
+                    [
+                        f"liblibc-{libc_old}.rlib",
+                        f"libc-{libc_old}",
+                        f"liblibsqlite3_sys-{sql_old}.rlib",
+                        f"libsqlite3_sys-{sql_old}.d",
+                        f"libsqlite3-sys-{sql_old}",
+                    ]
+                ),
+            )
+
+    def test_stale_deps_days_rejects_negative_and_non_finite_values(self):
+        with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:
+            root = Path(tmp)
+            profile = root / "target" / "debug"
+            (profile / "deps").mkdir(parents=True)
+            for bad in (-1.0, float("nan"), float("inf"), float("-inf")):
+                with self.assertRaises(ValueError):
+                    clean_artifacts.collect_stale_cargo_deps(profile, stale_days=bad)
+            for raw in ("-5", "nan", "inf", "-inf", "abc"):
+                with self.assertRaises(SystemExit):
+                    clean_artifacts.main(["--stale-deps-days", raw])
+
 
 if __name__ == "__main__":
     unittest.main()
