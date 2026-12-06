@@ -995,6 +995,25 @@ mod tests {
         println!("detached {}", launch.process_id);
     }
 
+    #[cfg(windows)]
+    fn terminate_pid_best_effort(pid: u32) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+        };
+        // SAFETY: terminates only the test-owned detached sleeper PID spawned above.
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !handle.is_null() {
+                let _ = TerminateProcess(handle, 0);
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn terminate_pid_best_effort(_pid: u32) {}
+
     #[test]
     fn m3_a06_detached_launch_does_not_hold_the_callers_stdout_open() {
         if std::env::var_os("DELTA_TEST_DETACHED_CHILD").is_some() {
@@ -1017,8 +1036,21 @@ mod tests {
         )
         .unwrap();
         let elapsed = started.elapsed();
+        let detached_pid = result.stdout.lines().find_map(|line| {
+            let (_, rest) = line.split_once("detached ")?;
+            rest.split_whitespace().next()?.parse::<u32>().ok()
+        });
+        struct PidCleanup(Option<u32>);
+        impl Drop for PidCleanup {
+            fn drop(&mut self) {
+                if let Some(pid) = self.0 {
+                    terminate_pid_best_effort(pid);
+                }
+            }
+        }
+        let _cleanup = PidCleanup(detached_pid);
         assert_eq!(result.status_code, Some(0), "{}", result.stderr);
-        assert!(result.stdout.contains("detached "), "{}", result.stdout);
+        assert!(detached_pid.is_some(), "{}", result.stdout);
         // The sleeper runs ~15 s; reading the child's output must not wait for it.
         assert!(
             elapsed < Duration::from_secs(8),
