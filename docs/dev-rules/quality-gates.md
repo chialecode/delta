@@ -25,7 +25,7 @@
 - **快速门禁 `python scripts/quick_gate.py [--all | --base <ref>]`**：其余时候都用它，包括每个 PR、审查后的修复与按用户反馈的修复（本地 `pre-push` hook 自动传 `--base origin/main`）。目标 5 分钟内，静默、低优先级执行，依次跑：
   - 文档检查、`git diff --check`、`cargo fmt --check`；
   - 改动涉及 `scripts/`、工作流/模板/策略、许可文件或图标资源时跑 Python 脚本单测（未改图标生成器或图标资源时跳过 `test_generate_icon.py`，`--all` 全跑）；
-  - 对自上次提交以来（或 `--base <ref>` 的 `merge-base` 与工作树合集）改动过的 crate 及其反向依赖跑 `clippy --all-targets -D warnings` 与 `cargo test --locked`（各库 crate 已在 `Cargo.toml` 关闭空 doctest，`delta` 二进制已关闭空测试目标）。改了 `Cargo.toml`、`Cargo.lock`、工具链、夹具、许可文件，或受影响多 crate 子集含 dev-feature 扩展（如 `delta-desktop`），或 `--base` 不可解析 / 加 `--all` 时，自动覆盖 `--workspace`（避免 `-p` 与 `--workspace` 特性统一抖动重建）。
+  - 对自上次提交以来（或 `--base <ref>` 的 `merge-base` 与工作树合集）改动过的 crate 及其反向依赖跑 `clippy --all-targets -D warnings` 与 `cargo test --locked`（各库 crate 已在 `Cargo.toml` 关闭空 doctest，`delta` 二进制已关闭空测试目标）。改了 `Cargo.toml`、`Cargo.lock`、工具链、夹具、许可文件，或受影响子集不是唯一的 dev-feature 扩展 crate（例如仅改 `delta-cli` 或多 crate 子集，只单独改 `delta-desktop` 保持 `-p delta-desktop`），或 `--base` 不可解析 / 加 `--all` 时，自动覆盖 `--workspace`（避免 `-p` 丢弃工作区特性统一造成跨特性整仓重编与重复缓存）。
 - 远端 CI [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 在 job 内运行 `quick_gate.py --ci-scope`（不在 `on:` 配 `paths:`，确保 `repository-quality` 必报）：纯文档改动仅跑文档/空白检查，仅改脚本/模板/`release.yml` 时加跑 Python 脚本单测并跳过 Rust，其余（含 Rust、`ci.yml`、许可、未知路径或基线不可用）跑全量检查。每周 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 按 Option A 比对 `main` `HEAD`：无新提交的静默周只跑 Linux `idle-audit`（文档、空白、脚本单测、`deps.py --audit`），有新提交或手动 `workflow_dispatch` 时先跑 `deps.py --audit` 快速失败再执行完整 Windows 构建、演练与签名校验。
 - 快速门禁超过 300 秒会提示；它不写证据，不能代替整套 `verify-stage`。
 - PR 里写清楚：跑了哪一级门禁、对应哪个源码指纹；跑过整套门禁的，之后的修改用快速门禁验证了什么。
