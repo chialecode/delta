@@ -8,8 +8,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "问题与结果",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～09、D-18、D-20；PR 检查与远端授权说明；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-01～09、D-18、D-20；PR 检查与远端授权说明；2026-11-24 D-38 流程统一；2026-12-06 去除 PR 任务复选框改用普通验证列表"
     },
     {
       "path": "AGENTS.md",
@@ -287,8 +287,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "数据、凭据与恢复规则",
-      "reviewed": "2026-11-29",
-      "basis": "M2 B review F-03/04/06/07: library credentials, deletion recovery, package ownership, static CRT and bounded PE inspection, metadata-only logging；D-38、D-39、D-40、D-41"
+      "reviewed": "2026-12-06",
+      "basis": "M2 B review F-03/04/06/07: library credentials, deletion recovery, package ownership, static CRT and bounded PE inspection, metadata-only logging；D-38、D-39、D-40、D-41；2026-12-06 同步 Release Build Check plan 只读 actions: read 权限"
     },
     {
       "path": "docs/dev-rules/development-workflow.md",
@@ -296,8 +296,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "issue 驱动的开发流程：需求队列、什么时候找用户、每次改动的流程与高风险清单、开发版自动安装、教训循环与每周维护",
-      "reviewed": "2026-11-27",
-      "basis": "D-38、D-40；D-25、D-36、D-37"
+      "reviewed": "2026-12-06",
+      "basis": "D-38、D-40；D-25、D-36、D-37；2026-12-06 统一 PR 正文验证记录不使用 - [ ] 复选框"
     },
     {
       "path": "docs/dev-rules/git-workflow.md",
@@ -305,8 +305,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "分支与提交、DCO、远端授权、main 保护与仓库设置镜像",
-      "reviewed": "2026-11-29",
-      "basis": "D-27、D-38、D-40、D-41"
+      "reviewed": "2026-12-06",
+      "basis": "D-27、D-38、D-40、D-41；2026-12-06 同步 pre-push --base origin/main、ci.yml 步骤级范围与滚动缓存、release.yml Option A"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -323,8 +323,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "验证与交付门禁",
-      "reviewed": "2026-11-24",
-      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一；2026-12-06 同步 quick_gate --base/dev-feature 合并与 CI/Release 分层"
     },
     {
       "path": "docs/dev-rules/repo-map.md",

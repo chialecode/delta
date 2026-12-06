@@ -2896,12 +2896,16 @@ fn test_m4_a14_ai_review_finished_only_both_protocols_citations_injection_and_of
 
     // 6. Offline / unreachable model endpoint NEVER blocks training, finishing, report, reveal, or reading saved AI reports!
     drop(server);
-    let offline_conn = ModelConnection::loopback(
+    let mut offline_conn = ModelConnection::loopback(
         "conn-trn-ai",
         ModelProtocol::OpenAiResponses,
         "http://127.0.0.1:1",
         "offline-model",
     );
+    // Keep unreachable-endpoint probe deterministic and fast on Windows TCP connect retries
+    // (retry backoff semantics are covered directly in `delta-model`).
+    offline_conn.retry_policy.max_retries_before_visible_output = 0;
+    offline_conn.timeouts.connect_ms = 200;
     runtime
         .configure_model_connection(offline_conn, None)
         .unwrap();

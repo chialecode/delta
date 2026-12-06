@@ -74,6 +74,7 @@ async fn test_m5_w05_headless_workbench_flow(cx: &mut TestAppContext) {
     let summary = svc
         .prepare_training_data(&PrepareTrainingDataRequest {
             timeframes: vec![Timeframe::D1],
+            from: NaiveDate::from_ymd_opt(2025, 1, 1),
             base_urls: fixture.base_urls(),
             ..Default::default()
         })

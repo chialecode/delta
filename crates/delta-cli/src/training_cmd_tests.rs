@@ -1294,6 +1294,8 @@ fn test_m5_cli_practice_account_quick_fill_undo_drawings_and_parity() {
         "prepare-data".to_string(),
         "--timeframe".into(),
         "1d".into(),
+        "--from".into(),
+        "2025-01-01".into(),
     ];
     for (k, v) in fixture.base_urls() {
         prep.push("--base-url".into());

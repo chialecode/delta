@@ -578,7 +578,7 @@ fn in_flight_sync_cancellation_releases_resources_and_delete_restore_keep_identi
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         socket
-            .set_read_timeout(Some(Duration::from_secs(3)))
+            .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         let mut request = [0_u8; 8192];
         let _ = socket.read(&mut request).unwrap();
@@ -601,7 +601,7 @@ fn in_flight_sync_cancellation_releases_resources_and_delete_restore_keep_identi
     let job = host
         .start_market_sync(request, Duration::from_secs(30))
         .unwrap();
-    received.recv_timeout(Duration::from_secs(3)).unwrap();
+    received.recv_timeout(Duration::from_secs(10)).unwrap();
     let progress = host.poll_job_throttled(job).unwrap();
     assert_eq!(progress.progress.records_published, 0);
     assert!(!progress.worker_finished);

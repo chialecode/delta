@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Binance BTCUSDT first kline (2017-08-17 04:00 UTC), measured against the live mirror.
 pub const BINANCE_BTC_FIRST_OPEN_MS: i64 = 1_502_942_400_000;
@@ -46,7 +46,7 @@ struct HourBar {
 }
 
 struct FixtureState {
-    hours: Vec<HourBar>,
+    hours: Arc<Vec<HourBar>>,
     faults: Vec<FaultRule>,
     unavailable_archive_months: Vec<String>,
     log: Vec<String>,
@@ -71,7 +71,7 @@ impl MarketFixtureServer {
         listener.set_nonblocking(true)?;
         let base_url = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
         let end_ms = Timeframe::H1.floor(end).timestamp_millis();
-        let hours = generate_hours(end_ms + Duration::days(40).num_milliseconds());
+        let hours = shared_hours(end_ms + Duration::days(40).num_milliseconds());
         let state = Arc::new(Mutex::new(FixtureState {
             hours,
             faults: Vec::new(),
@@ -197,6 +197,17 @@ impl Drop for MarketFixtureServer {
             let _ = handle.join();
         }
     }
+}
+
+fn shared_hours(until_ms: i64) -> Arc<Vec<HourBar>> {
+    static CACHE: OnceLock<Mutex<Arc<Vec<HourBar>>>> = OnceLock::new();
+    let needed = ((until_ms - BINANCE_BTC_FIRST_OPEN_MS) / 3_600_000).max(0) as usize;
+    let cell = CACHE.get_or_init(|| Mutex::new(Arc::new(Vec::new())));
+    let mut guard = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.len() < needed {
+        *guard = Arc::new(generate_hours(until_ms));
+    }
+    Arc::clone(&guard)
 }
 
 fn generate_hours(until_ms: i64) -> Vec<HourBar> {

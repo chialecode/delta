@@ -77,7 +77,7 @@ def run_quiet(
     return subprocess.run(list(command), **kwargs)
 
 
-def git_lines(cwd: Path, *args: str, timeout: float = 30) -> list[str]:
+def git_lines(cwd: Path, *args: str, timeout: float = 60) -> list[str]:
     """Run git quietly with unquoted UTF-8 paths and return non-empty output lines."""
     result = run_quiet(
         ["git", "-c", "core.quotepath=false", *args],

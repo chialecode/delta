@@ -11,9 +11,10 @@ concurrency:
   # replace a queued main run with a newer one, so not every push to main gets its own run).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Required by the main-protection ruleset; no path filters so every PR reports it.
-  # Runs the same checks as `python scripts/quick_gate.py --all` (docs, whitespace, script unit
-  # tests, fmt, clippy, workspace tests), on Windows like the product.
+  # Required by the main-protection ruleset; no path filters on `on:` so every PR reports it.
+  # Runs in-job scope detection (`quick_gate.py --ci-scope`): docs-only diffs run docs/whitespace
+  # checks in ~25s, scripts/workflow-only diffs add Python script unit tests, and Rust/shared
+  # changes run the full fmt, clippy, and workspace test suite on Windows like the product.
   repository-quality:
     runs-on: windows-latest
     timeout-minutes: 90
@@ -30,7 +31,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Detect changed scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: python -B scripts/quick_gate.py --ci-scope --base "$BASE_SHA"
       # check_docs.py is dependency-free; the runner's preinstalled Python is enough.
       - name: Documentation and whitespace
         run: |
@@ -38,28 +45,48 @@ jobs:
           python -B scripts/check_docs.py
           git diff --check
       - name: Script unit tests
+        if: steps.scope.outputs.run_scripts == 'true'
         run: python -B -m unittest discover -s scripts -p "test_*.py"
       - name: Rust toolchain from rust-toolchain.toml
+        if: steps.scope.outputs.run_rust == 'true'
         run: |
           rustup toolchain install
           cargo --version
           cargo clippy --version
-      # Keyed on the toolchain and lockfile; fallbacks stay within the same toolchain so an
-      # upgrade starts clean instead of piling two toolchains' output into one cache entry.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Registry cache is keyed solely on Cargo.lock so normal commits never re-upload crate sources.
+      - name: Cache Cargo registry
+        if: steps.scope.outputs.run_rust == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+            cargo-registry-${{ runner.os }}-
+      # Rolling debug target cache: pushes to `main` save under `github.sha`, while PRs key on
+      # `base.sha` to hit `main`'s latest cache without redundant PR uploads when Cargo.lock is unchanged.
+      # Fallbacks stay within the same toolchain so upgrades start clean.
+      - name: Cache Cargo debug target
+        if: steps.scope.outputs.run_rust == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug
+          key: cargo-debug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.base.sha }}
+          restore-keys: |
+            cargo-debug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-debug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: cargo fmt
+        if: steps.scope.outputs.run_rust == 'true'
         run: cargo fmt --all --check
       - name: cargo clippy
+        if: steps.scope.outputs.run_rust == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Tests use temporary data roots and offline fixtures; live data and UI smoke are opt-in and never run here.
       - name: cargo test
+        if: steps.scope.outputs.run_rust == 'true'
         run: cargo test --workspace --locked
+      - name: Prune stale workspace debug artifacts
+        if: steps.scope.outputs.run_rust == 'true'
+        run: python -B scripts/quick_gate.py --prune-ci-target

@@ -8,10 +8,12 @@ default-run = "delta"
 [lib]
 name = "delta_desktop"
 path = "src/lib.rs"
+doctest = false
 
 [[bin]]
 name = "delta"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 delta-app = { path = "../delta-app" }

@@ -5,10 +5,15 @@ name: Release Build Check
 #   Never runs on branch pushes, PRs, or fork events.
 # - Restricted to refs/heads/main on every job; the remote `release` environment also restricts
 #   deployment branches to `main`.
-# - Top-level permissions are empty; every job holds only `contents: read`.
-# - Runs unconditionally every Monday, signs the official-channel NSIS installer inside the
-#   `release` environment, verifies the bundle and tamper rejection, and uploads the signed bundle
-#   as a 7-day workflow artifact without creating any GitHub Release or git tag.
+# - Top-level permissions are empty; every job holds only read-only permissions (`contents: read`,
+#   plus `actions: read` on `plan` only so it can compare `main` HEAD against prior successful runs).
+# - Option A HEAD-changed gate: `workflow_dispatch` ALWAYS runs full `check` + `build`; scheduled
+#   Monday runs compare `main` HEAD against the latest prior successful `release.yml` run (failing
+#   open to full `check` + `build` on missing history or API error). Idle weeks run fast Linux
+#   `idle-audit` (docs, whitespace, script tests, OSV `deps.py --audit`) and skip Windows build.
+# - Active weeks fail-fast on `deps.py --audit` before Rust compilation, sign the official-channel
+#   NSIS installer inside the `release` environment, verify the bundle and tamper rejection, and
+#   upload the signed bundle as a 7-day workflow artifact without creating any GitHub Release or tag.
 # - Signing secret `UPDATE_SIGNING_KEY_PEM` lives in the `release` environment and is read ONLY in
 #   the signing step of `build`, written to a random RUNNER_TEMP file, removed from the environment
 #   before invoking `delta-cli`, and deleted in `finally`.
@@ -31,11 +36,14 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       previous_tag: ${{ steps.plan.outputs.previous_tag }}
       reason: ${{ steps.plan.outputs.reason }}
+      run_heavy: ${{ steps.plan.outputs.run_heavy }}
+      heavy_reason: ${{ steps.plan.outputs.heavy_reason }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,12 +54,55 @@ jobs:
 
       - name: Compute release plan
         id: plan
-        run: python3 -B scripts/release.py --plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release.py --plan --check-head-changed
+
+  idle-audit:
+    name: idle-audit
+    needs: [plan]
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.run_heavy != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Documentation and whitespace
+        run: |
+          python3 --version
+          python3 -B scripts/check_docs.py
+          git diff --check
+
+      - name: Script unit tests
+        run: python3 -B -m unittest discover -s scripts -p "test_*.py"
+
+      - name: Dependency vulnerability audit
+        run: |
+          set +e
+          python3 -B scripts/deps.py --audit
+          rc=$?
+          set -e
+          if [ "$rc" -eq 1 ]; then
+            echo "Unaccepted vulnerability or expired exception; blocking release." >&2
+            exit 1
+          elif [ "$rc" -eq 2 ]; then
+            echo "::warning::deps.py --audit could not reach OSV (exit 2, not-run)"
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
 
   check:
     name: check
     needs: [plan]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.run_heavy == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -83,33 +134,7 @@ jobs:
       - name: Script unit tests
         run: python -B -m unittest discover -s scripts -p "test_*.py"
 
-      - name: Rust toolchain from rust-toolchain.toml
-        run: |
-          rustup toolchain install
-          cargo --version
-          cargo clippy --version
-
-      - name: Cache Cargo dependencies and target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-
-      - name: cargo fmt
-        run: cargo fmt --all --check
-
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: cargo test
-        run: cargo test --workspace --locked
-
+      # Run pure-Python OSV audit before Rust compilation so newly disclosed CVEs fail fast.
       - name: Dependency vulnerability audit
         run: |
           set +e
@@ -125,6 +150,44 @@ jobs:
             exit "$rc"
           fi
 
+      - name: Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
+          cargo clippy --version
+
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: Cache Cargo debug target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug
+          key: cargo-debug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-debug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-debug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      - name: Prune stale workspace debug artifacts
+        run: python -B scripts/quick_gate.py --prune-ci-target
+
       - name: Cache pinned NSIS 3.13
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -134,12 +197,22 @@ jobs:
       - name: Fetch pinned NSIS 3.13
         run: python -B scripts/fetch_nsis.py
 
+      - name: Cache release delta-cli target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release
+          key: cargo-release-cli-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-release-cli-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-release-cli-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
       - name: Cache static-CRT package target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .local/target-packages
-          key: cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
             cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Pre-build delta-cli and static-CRT binaries for rehearsal
@@ -154,7 +227,7 @@ jobs:
   build:
     name: build
     needs: [plan, check]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.run_heavy == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
     environment: release
@@ -181,25 +254,33 @@ jobs:
           rustup toolchain install
           cargo --version
 
-      - name: Cache Cargo dependencies and target
+      - name: Cache Cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: cargo-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-release-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+            cargo-registry-${{ runner.os }}-
+
+      - name: Cache release delta-cli target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release
+          key: cargo-release-cli-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-release-cli-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-release-cli-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Cache static-CRT package target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .local/target-packages
-          key: cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
+            cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
             cargo-packages-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Cache pinned NSIS 3.13

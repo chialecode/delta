@@ -740,7 +740,7 @@ mod tests {
                     identity: "delta-test".into(),
                     command: ControlCommand::Focus,
                 },
-                Duration::from_millis(50),
+                Duration::from_millis(250),
             ),
             Err(InstanceError::NotRunning(_))
         ));

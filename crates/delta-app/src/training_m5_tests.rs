@@ -15,6 +15,7 @@ use delta_core::{OrderSide, OrderStatus, SimOrderType, TimeInForce, Timeframe};
 use rust_decimal::prelude::*;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub(crate) struct M5Sandbox(TestSandbox);
 
@@ -73,6 +74,42 @@ pub(crate) fn prepare(
         ..Default::default()
     })
     .unwrap()
+}
+
+/// Prepare the default BTC/USDT daily SQLite library once per test binary and keep the flushed
+/// file bytes in memory so consumer tests copy it in ~2 ms with zero lingering temp directories.
+fn cached_btc_daily_db_bytes() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES
+        .get_or_init(|| {
+            let template = M5Sandbox::new("cached-d1-template");
+            let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
+            let mut svc = template.app();
+            // 2025-01-01..2026-11-10 provides 678 daily bars (> 480 required for default windows);
+            // full 2017-2026 archive download is still verified by `m5_thin_slice_*`.
+            let summary = prepare(
+                &mut svc,
+                &fixture,
+                vec![Timeframe::D1],
+                NaiveDate::from_ymd_opt(2025, 1, 1),
+            );
+            assert_eq!(summary.failed, 0, "{summary:#?}");
+            svc.store()
+                .conn()
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+            let db_path = template.paths().data_dir.join("delta.sqlite");
+            drop(svc);
+            fs::read(&db_path).expect("read cached daily fixture sqlite")
+        })
+        .as_slice()
+}
+
+fn open_cached_btc_daily(sandbox: &M5Sandbox) -> AppService {
+    let data_dir = sandbox.paths().data_dir;
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("delta.sqlite"), cached_btc_daily_db_bytes()).unwrap();
+    sandbox.app()
 }
 
 pub(crate) fn btc_daily_run(seed: u64, practice: bool) -> CreateTrainingRunRequest {
@@ -166,9 +203,7 @@ fn m5_thin_slice_empty_library_prepares_btc_daily_and_starts_practice_run() {
 #[test]
 fn m5_quick_fill_modify_undo_and_settlement_are_hand_checkable() {
     let sandbox = M5Sandbox::new("trade");
-    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
+    let mut svc = open_cached_btc_daily(&sandbox);
     let ledger_before = ledger_revision(&svc);
     let run = svc.create_training_run(btc_daily_run(11, true)).unwrap();
     let run_id = run.run_id.clone();
@@ -350,9 +385,7 @@ fn m5_quick_fill_modify_undo_and_settlement_are_hand_checkable() {
 #[test]
 fn m5_abandon_restart_and_delete_keep_practice_account_conserved() {
     let sandbox = M5Sandbox::new("abandon");
-    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
+    let mut svc = open_cached_btc_daily(&sandbox);
     let run = svc
         .create_training_run(CreateTrainingRunRequest {
             allocation: Some(Decimal::from(40_000)),
@@ -564,9 +597,7 @@ fn m5_prepare_failures_retry_and_incremental_update() {
 fn m5_runs_start_and_advance_while_a_prepare_batch_downloads() {
     let sandbox = M5Sandbox::new("prepwrite");
     let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    let daily = prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
-    assert_eq!(daily.failed, 0, "{daily:#?}");
+    let mut svc = open_cached_btc_daily(&sandbox);
     let versions_before: i64 = svc
         .store()
         .conn()
@@ -584,7 +615,14 @@ fn m5_runs_start_and_advance_while_a_prepare_batch_downloads() {
         },
         std::time::Duration::from_secs(600),
     );
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let wait_started = std::time::Instant::now();
+    while fixture.request_count() < 2 {
+        assert!(
+            wait_started.elapsed() < std::time::Duration::from_secs(10),
+            "4h preparation batch did not begin downloading"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
     let started = std::time::Instant::now();
     let run = svc
         .create_training_run(btc_daily_run(11, true))
@@ -796,9 +834,7 @@ fn m5_aggregated_view_matches_hand_calc_and_never_leaks_future_sentinel() {
 #[test]
 fn m5_step0_round_trip_without_advance_counts_closed_trade() {
     let sandbox = M5Sandbox::new("step0rt");
-    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
+    let mut svc = open_cached_btc_daily(&sandbox);
     let run = svc
         .create_training_run(CreateTrainingRunRequest {
             hidden_mode: true,
@@ -833,7 +869,12 @@ fn m5_retry_preserves_engine_and_timeframe_and_rejects_damaged() {
     let sandbox = M5Sandbox::new("retry-m5");
     let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
     let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::H4], None);
+    prepare(
+        &mut svc,
+        &fixture,
+        vec![Timeframe::H4],
+        NaiveDate::from_ymd_opt(2026, 5, 1),
+    );
     let orig = svc
         .create_training_run(CreateTrainingRunRequest {
             timeframe: Timeframe::H4,
@@ -874,9 +915,7 @@ fn m5_retry_preserves_engine_and_timeframe_and_rejects_damaged() {
 #[test]
 fn m5_from_checkpoint_replay_skips_midbar_pause_checkpoint_for_undo() {
     let sandbox = M5Sandbox::new("cp-pause-undo");
-    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
+    let mut svc = open_cached_btc_daily(&sandbox);
     let run = svc.create_training_run(btc_daily_run(73, false)).unwrap();
     let close = last_close(&svc, &run.run_id);
     let qty = (Decimal::from(2_000) / close).round_dp_with_strategy(4, RoundingStrategy::ToZero);
@@ -900,9 +939,7 @@ fn m5_from_checkpoint_replay_skips_midbar_pause_checkpoint_for_undo() {
 #[test]
 fn m5_initial_clock_fallback_includes_last_crypto_history_bar() {
     let sandbox = M5Sandbox::new("clock-fb");
-    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
+    let mut svc = open_cached_btc_daily(&sandbox);
     let run = svc.create_training_run(btc_daily_run(74, false)).unwrap();
     svc.advance_training_bar(&run.run_id).unwrap();
 
@@ -925,9 +962,7 @@ fn m5_initial_clock_fallback_includes_last_crypto_history_bar() {
 #[test]
 fn m5_hidden_modify_rejection_scrubs_instrument_and_restart_is_atomic() {
     let sandbox = M5Sandbox::new("scrub-restart");
-    let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
-    let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::D1], None);
+    let mut svc = open_cached_btc_daily(&sandbox);
     let run = svc
         .create_training_run(CreateTrainingRunRequest {
             hidden_mode: true,
@@ -1005,7 +1040,12 @@ fn m5_intraday_reveal_returns_post_finish_bars() {
     let sandbox = M5Sandbox::new("reveal-4h");
     let fixture = MarketFixtureServer::start(fixture_end()).unwrap();
     let mut svc = sandbox.app();
-    prepare(&mut svc, &fixture, vec![Timeframe::H4], None);
+    prepare(
+        &mut svc,
+        &fixture,
+        vec![Timeframe::H4],
+        NaiveDate::from_ymd_opt(2026, 5, 1),
+    );
     let run = svc
         .create_training_run(CreateTrainingRunRequest {
             timeframe: Timeframe::H4,
