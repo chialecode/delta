@@ -2,7 +2,7 @@
 
 > 2026-11-09 归档说明（Agent A，M3 开始时阶段清理）：本报告原位于 `docs/delivery/stage-report.md`。M2 已按 `ACT-09` 授权经 [PR #2](https://github.com/chialecode/delta/pull/2) squash 合并为 `main` 提交 `5f30f6e1ddf6383f25317d5c87acd21934e75ed9`（树与审核后的阶段提交 `84519a5` 一致，必需检查 `docs`、DCO 通过）。正文保持合并时内容，只修正归档后的相对链接；有效决定与未关闭事项已回写正本。
 
-更新：2026-11-09；角色：Agent B（实现）/ Agent A（集中审核）；唯一计划：M2 v1.0（PR #2 版本 `docs/delivery/stage-plan.md`，Git 历史归档），用例见 [m2-stage-cases.json](../delivery/m2-stage-cases.json)。分支 `codex/m2-desktop-workbench`；固定父提交 `0370b7e9103d0172a7ab47613ea253949d6a9b8b`；复核基点 `6dfa28c69c11d2764bc2233e407eb4827dd4812d`。最终被测源码指纹为 `e2ba2bdc3bc070f3620cd2fb1beb92f2620495a708d04b9ad91c7b5cf4857a71`；amend 后完整 SHA 以实际 B→A 交接与 `git rev-parse HEAD` 为准。未跟踪 `workers/agent/` 未读取、构建、修改或暂存；未执行远端操作。
+更新：2026-11-09；角色：Agent B（实现）/ Agent A（集中审核）；唯一计划：M2 v1.0（PR #2 版本 `docs/delivery/stage-plan.md`，Git 历史归档），用例见 [m2-stage-cases.json（Git 历史归档）](https://github.com/chialecode/delta/blob/ecdb9a2217e3f8cfb675ebd2933727a19271242a/docs/delivery/m2-stage-cases.json)。分支 `codex/m2-desktop-workbench`；固定父提交 `0370b7e9103d0172a7ab47613ea253949d6a9b8b`；复核基点 `6dfa28c69c11d2764bc2233e407eb4827dd4812d`。最终被测源码指纹为 `e2ba2bdc3bc070f3620cd2fb1beb92f2620495a708d04b9ad91c7b5cf4857a71`；amend 后完整 SHA 以实际 B→A 交接与 `git rev-parse HEAD` 为准。未跟踪 `workers/agent/` 未读取、构建、修改或暂存；未执行远端操作。
 
 ## 当前判断
 

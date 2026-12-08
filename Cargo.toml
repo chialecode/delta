@@ -1,9 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/delta-core",
-    "crates/delta-data",
-    "crates/delta-model",
     "crates/delta-app",
     "crates/delta-desktop",
     "crates/delta-cli",
@@ -16,23 +13,14 @@ license = "MIT"
 authors = ["DELTA Contributors"]
 
 [workspace.dependencies]
-rust_decimal = { version = "1.43.0", features = ["serde", "serde-with-str", "maths"] }
 serde = { version = "1.0", features = ["derive", "alloc", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value", "alloc", "preserve_order"] }
 chrono = { version = "0.4.45", features = ["serde"] }
-chrono-tz = "0.10.4"
 uuid = { version = "1.11", features = ["v4", "v5", "serde"] }
 sha2 = "0.11"
 hex = "0.4"
-csv = "1.4.0"
-quick-xml = { version = "0.42", features = ["serialize"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls", "gzip", "stream"] }
-eventsource-stream = "0.2.3"
-futures-util = { version = "0.3.34", features = ["channel", "io", "sink"] }
-bytes = "1.12.1"
-gpui-kit = "=0.9.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "gzip"] }
 zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }
 thiserror = "2.0"
 semver = "1.0.28"
@@ -62,6 +50,17 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# nsh-longbridge HEAD (6a78f98b9c0a4512fb77a9c0b7924a712e85fdcd) requires post-v0.8.1
+# main-branch APIs from longbridge/nsh rev 0b172b6e3a3145dc55602dd3ef4302f026080b80.
+# Drop this patch block and pin crates.io versions once nsh 0.8.2 is published.
+[patch.crates-io]
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "0b172b6e3a3145dc55602dd3ef4302f026080b80" }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "0b172b6e3a3145dc55602dd3ef4302f026080b80" }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "0b172b6e3a3145dc55602dd3ef4302f026080b80" }
+nsh-macros = { git = "https://github.com/longbridge/nsh", rev = "0b172b6e3a3145dc55602dd3ef4302f026080b80" }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "0b172b6e3a3145dc55602dd3ef4302f026080b80" }
+nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "0b172b6e3a3145dc55602dd3ef4302f026080b80" }
 
 [profile.dev]
 opt-level = 1

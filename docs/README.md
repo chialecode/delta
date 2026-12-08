@@ -1,6 +1,6 @@
 # DELTA 文档导航
 
-基线：2026-09-26；重建与数据优先核对：2026-11-07（[D-20](decisions/confirmed-decisions.md)）。文档约束服务于持续 MVP 开发；active 文档不代表产品已实现。实现状态以 `main` 上的代码、[逐需求追踪](delivery/traceability.json)与[证据](evidence/README.md)为准；进行中的工作在 [Issues](https://github.com/chialecode/delta/issues)，需要用户本人处理的事项是 [`needs-user` issue](https://github.com/chialecode/delta/issues?q=is%3Aissue+label%3Aneeds-user)。
+基线：2026-09-26；D-43 纯 Rust NSH 干净外壳重建：2026-12-08（[D-43](decisions/confirmed-decisions.md#d-43) / [ADR-0004](decisions/0004-nsh-clean-shell.md)）。文档约束服务于持续 MVP 开发；active 文档不代表产品业务功能已实现。实现状态以 `main` 上的代码、[逐需求追踪](delivery/traceability.json)与[证据](evidence/README.md)为准；进行中的工作在 [Issues](https://github.com/chialecode/delta/issues)，需要用户本人处理的事项是 [`needs-user` issue](https://github.com/chialecode/delta/issues?q=is%3Aissue+label%3Aneeds-user)。
 
 ## 最短阅读路径
 
@@ -16,7 +16,7 @@
 | AI 整合 | [AI](design/ai-design.md)、[统一接口](design/integration-contracts.md)、[上下文状态](design/context-state-management.md)、[Rust 客户端](design/rust-model-client.md) | 模型协议、工具、scope、会话/压缩/恢复 |
 | UI | [规则](design-rules/DESIGN.md)、[工作流](design/interaction-and-workflows.md) | 控件、状态、图表、用户操作 |
 | 工程 | [仓库地图](dev-rules/repo-map.md)、[开源与架构](dev-rules/architecture-and-open-source.md)、[数据安全](dev-rules/data-and-security.md) | 代码位置、复用、数据和权限、安装与更新 |
-| 技术与数据源 | [选型](engineering/technology-selection.md)、[2026-11-07 调研证据](evidence/2026-11-07-stack-and-data-research.md) | GPUI 合理性复盘、美股/加密数据源比较、待测与替换 |
+| 技术与数据源 | [选型](engineering/technology-selection.md)、[2026-12-08 NSH PoC 证据](evidence/2026-12-08-nsh-poc.md)、[2026-11-07 调研证据](evidence/2026-11-07-stack-and-data-research.md) | 纯 Rust NSH 桌面外壳验证、NSIS/Ed25519 平台栈、美股/加密数据源比较与待测替换 |
 | 决定与上游 | [索引](decisions/README.md)、[确认/假设](decisions/confirmed-decisions.md)、[上游事项台账](decisions/open-questions.md) | 不依赖聊天的决定、开源风险与适配缺口 |
 | 交付 | [路线/AC](engineering/delivery-plan.md)、[逐需求追踪](delivery/traceability.json) | M1～M7 演进、验收定义、阶段用例 |
 | 证据 | [证据索引](evidence/README.md) | 版本化观察、各阶段验证与交付报告 |

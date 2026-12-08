@@ -1,6 +1,9 @@
 # DELTA 实施路线与验收计划
 
-版本 1.6 · 2026-11-14 · 按 [D-20 ～ D-23](../decisions/confirmed-decisions.md) 从文档治理基线重建项目，按 D-31 在 M2 之后插入安装与更新阶段，按 D-33 在 M4 之后插入训练工作台阶段，整体演进为 **“M1 金融数据来源与本地自动化数据底座优先 → M2 完整资产复盘应用 → M3 Windows 安装包与更新 → M4 K 线训练 → M5 训练工作台 → M6 策略研究 → M7 扩展”**。进行中的工作见 [Issues](https://github.com/chialecode/delta/issues)；M5 已于 2026-11-22 经 PR #9 集成，证据见 [M5 阶段报告](../evidence/2026-11-15-m5-stage-report.md)（M4 已于 2026-11-14 集成，证据见 [M4 阶段报告](../evidence/2026-11-14-m4-stage-report.md)；M3 已于 2026-11-12 集成（早期 `v0.1.1` 发布与标签已按 [D-41](../decisions/confirmed-decisions.md#d-41) 移除），证据见 [M3 阶段报告](../evidence/2026-11-12-m3-stage-report.md)；M1、M2 证据见 [M1 阶段报告](../evidence/2026-11-08-m1-stage-report.md)、[M2 阶段报告](../evidence/2026-11-09-m2-stage-report.md)）。
+> [!NOTE]
+> **D-43 重建基线（2026-12-08）**：项目已按 [D-43](../decisions/confirmed-decisions.md#d-43)（Issue [#64](https://github.com/chialecode/delta/issues/64)）与 [ADR-0004](../decisions/0004-nsh-clean-shell.md) 放弃前期基于 GPUI 的 M1/M2/M4/M5 业务代码，改由纯 Rust `longbridge/nsh` + `longbridge/nsh-longbridge` 从干净空白桌面页逐步重建。当前活跃基线为 **干净 NSH 桌面外壳 + 保留的 M3 Windows 安装、更新、托盘与静音门禁**；下述 M1、M2、M4、M5、M6、M7 业务里程碑已重置为待逐步重建的目标阶段，历史 M1～M5 阶段报告仅保留在 `docs/evidence/` 作为 `reference`。全部 33 项 `AC-01`～`AC-33` 验收样本编号保持稳定不变。
+
+版本 2.0 · 2026-12-08 · 总体产品目标仍覆盖 **数据底座与账本核心（M1）→ 资产复盘桌面应用与 AI 证据问答（M2）→ Windows 安装、更新与干净外壳基线（M3，当前生效）→ K 线训练（M4）→ 训练工作台（M5）→ 策略研究（M6）→ 扩展（M7）**。进行中的工作见 [Issues](https://github.com/chialecode/delta/issues)；实际需求状态以 [traceability.json](../delivery/traceability.json) 为准；前期历史阶段报告见 [证据索引](../evidence/README.md)。
 
 ## 1. 交付方式与阶段重排原则
 
@@ -8,7 +11,7 @@
 2. **issue → 小 PR → CI 与独立审查 → 合并**（D-38）：阶段范围拆成 issue，每个 issue 一个小 PR；低风险由 Agent 合并，高风险等用户合并（[开发流程](../dev-rules/development-workflow.md#change-loop)）。
 3. **工程完成、技术审核与产品验收分离**：Agent 侧阶段完成指可执行范围、必需自动证据通过且独立审查收敛；真实个人账户或需私有 API Key 的在线验收在 [`needs-user` issue](https://github.com/chialecode/delta/issues?q=is%3Aissue+label%3Aneeds-user) 独立推进，不阻塞免 Key 公共源与录制样本的工程收敛。
 
-## 2. M1：金融数据来源底座与账本核对核心（已完成，零 GUI 依赖）
+## 2. M1：金融数据来源底座与账本核对核心（待在 D-43 基线上重建）
 
 M1 彻底剥离桌面 GUI 且按 D-22 100% 纯 Rust 实现（不引入 Python 进程），通过 `delta-core`、`delta-data`、`delta-app`、`delta-cli` 解决“数据从哪来、怎么自动同步、怎么校验质量并入账对账”。连接器“必做/扩展”分层（按 D-23 优先覆盖用户主力 **富途牛牛 + 欧易 OKX**，兼顾老虎、IBKR、长桥、嘉信、东方财富、币安）、存储与异步边界等阶段定案以 [M1 计划 v2.6](https://github.com/chialecode/delta/blob/0370b7e9103d0172a7ab47613ea253949d6a9b8b/docs/delivery/stage-plan.md) 为准：
 
@@ -22,11 +25,9 @@ M1 彻底剥离桌面 GUI 且按 D-22 100% 纯 Rust 实现（不引入 Python �
 | M1-W06 自动化数据平面编排、`delta-cli` 与阶段门禁 | 账本/自选驱动的自动订阅、水位线增量同步、不可变 `dataset_version` 快照、Rust 指标与截断测试、导出/删除/日志脱敏（AC-20 子集）与 `delta-cli verify-stage --stage M1 --plan-version 2.6` | 一条 CLI 流程完成“建库 → 账单导入 → 自动拉取所需美股/加密行情与汇率 → 生成对账与损益报告 → 备份恢复校验”（AC-11、AC-16、AC-20 子集） |
 | M1-EXT 扩展层 | 老虎证券 CSV、长桥 CSV、嘉信 Schwab CSV、东财交割单 CSV、IBKR Activity CSV、Alpaca REST、官方 Rust `ccxt` crate、扩展技术指标 | 已完成或逐项登记在 [#26](https://github.com/chialecode/delta/issues/26)，不阻塞 M1 收敛 |
 
-## 3. M2：完整资产复盘桌面工作台与 AI 证据问答（已完成）
+## 3. M2：完整资产复盘桌面工作台与 AI 证据问答（待在 D-43 纯 Rust NSH 基线上重建）
 
-M1 的实际验收限定为 M1 计划 v2.6 与 [阶段报告](../evidence/2026-11-08-m1-stage-report.md) 的子集：整库 inception 报告、日频近似收益率、声明的账单模板和公共行情服务。schema 3 / `m1-ledger-3` 不表示完整 M2 组合配置、区间 UI、AI、训练或策略已完成；追踪表对整项需求保留 planned/in-progress。
-
-在 M1 数据底座稳固后，按 [D-21](../decisions/confirmed-decisions.md) 与 [ADR-0003](../decisions/0003-first-round-stack.md) 采用长桥最新 **GPUI Kit（`0.8.x` / `0.9.x`）官方 `DockArea` + `DockSkin` + `Panel` + `DataTable` + `Card` 面板体系**构建桌面工作台（K 线面板配视口滑动窗口切片）与自研 Rust `ModelClient`（Responses / Chat Completions 双协议）：
+在数据底座稳固后，按 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md) 基于纯 Rust **`longbridge/nsh`** + **`longbridge/nsh-longbridge`** 桌面框架逐步重建资产复盘工作台（K 线面板配纯 Rust `Canvas` 与视口滑动窗口切片）及自研 Rust `ModelClient`（Responses / Chat Completions 双协议）：
 
 1. 图形化数据中心：一键触发 M1 增量同步，可视化查看数据源状态、覆盖缺口、复权/公司行动与对账差异。
 2. 资产与账本视图：多账户/组合净资产、FIFO 批次、资金流与区间损益解释。
@@ -34,23 +35,24 @@ M1 的实际验收限定为 M1 计划 v2.6 与 [阶段报告](../evidence/2026-1
 4. 只读 AI 复盘：基于同一 `dataset_version` 与账本修订号回答个人数据问题，输出可点击打开的证据引用。
 5. 开放导出、删除预览、Windows 打包与干净机器验收：按用户安装（无需管理员），正式版 `%LOCALAPPDATA%\Programs\delta`、开发版 `delta-dev` 可同时安装，卸载保留数据（D-26，见 [安装与数据位置](../dev-rules/data-and-security.md#install-and-data-locations)）。
 
-## 4. M3：Windows 安装包、版本与自动更新（已完成）
+## 4. M3：Windows 安装包、版本、自动更新与干净 NSH 外壳（当前活跃基线，D-43 保留并演进）
 
-M2 只交付了静态 CRT 便携 ZIP 与包内 `package-install`，没有标准安装程序、开始菜单与“应用和功能”入口、图标与版本资源、单实例与更新路径。M3 在不改变数据位置（D-26）的前提下补齐：
+在不改变 D-26 数据位置与隔离约束的前提下，当前代码库完整保留并持续维护以下 Windows 桌面外壳与分发基础设施：
 
-1. 版本与身份：正式版 `0.1.N` 来自 `v0.1.N` 标签，开发版 `<下一版本>-dev.<UTC 时间戳>`；可执行文件带图标与 VERSIONINFO；每个通道独立的单实例互斥量与本地控制管道（聚焦、为更新而保存退出）。
-2. 安装程序：按用户安装（无需管理员；M3 时为 Inno Setup 7.1.x，2026-11-25 起为 NSIS 3.13，见 D-39），正式版 `delta` 与开发版 `delta-dev` 各有独立应用标识、安装目录、开始菜单项与卸载入口，可并存；升级与卸载不删除应用数据，不强杀运行中的应用；接管 M2 便携安装。
-3. 开发版本地更新：`delta-cli install-dev` 构建并静默安装 `delta-dev`，运行中则先请求保存退出；装完总以 `--background` 仅在托盘常驻启动（D-36 / D-37）。
-4. 正式版在线更新：GitHub Releases 发布 `setup.exe`、`latest.json` 与 Ed25519 签名；客户端只接受 HTTPS、白名单主机、内置公钥验签且更高版本，安装前一致性备份；首个公开发布需用户单独授权。
-5. 门禁：测试身份 `delta-test` / `delta-dev-test` 与回环更新源完成静默安装、升级、迁移、更新与卸载演练，不触碰开发者本机的两个通道。
+1. 版本与身份：正式版 `0.1.N` 来自 `v0.1.N` 标签，开发版 `<下一版本>-dev.<UTC 时间戳>`；可执行文件带图标与 `VERSIONINFO`；每个通道独立的单实例互斥量与本地控制管道（聚焦、为更新而保存退出）。
+2. 干净 NSH 桌面外壳与托盘：基于 `nsh` + `nsh-longbridge` 的纯 Rust 空白窗口，保留 Win32 `Shell_NotifyIconW` 系统托盘、关闭最小化到托盘与 `settings/layout.json` 持久化（D-36 / D-37）。
+3. 安装程序：NSIS 3.13 按用户安装（无需管理员，D-39 / D-40），正式版 `delta` 与开发版 `delta-dev` 各有独立应用标识、安装目录、开始菜单项与卸载入口，可并存；升级与卸载不删除应用数据，不强杀运行中的应用；支持接管 M2 便携安装。
+4. 开发版本地更新：`delta-cli install-dev` 构建并静默安装 `delta-dev`，运行中则先请求保存退出；装完总以 `--background` 仅在托盘常驻启动（D-36 / D-37）。
+5. 正式版在线更新：GitHub Releases 发布 `setup.exe`、`latest.json` 与 Ed25519 签名；客户端只接受 HTTPS、白名单主机、内置公钥验签且更高版本，安装前执行数据根备份（`delta_app::backup`）；早期 `v0.1.1` 发布已按 D-41 移除，首个公开发布需用户单独授权。
+6. 门禁：测试身份 `delta-test` / `delta-dev-test` 与回环更新源完成静默安装、升级、迁移、更新、NSH `--ui-smoke` 与卸载演练（`docs/delivery/m3-stage-cases.json`），不触碰开发者本机的两个通道。
 
-## 5. M4：K 线训练（已完成）
+## 5. M4：K 线训练（待在 D-43 基线上重建）
 
 统一回放时钟（`visible_until`）→ 市价/限价/止损/OCO 订单与费用模型 → 逐步推进与资金预留 → 训练持久化与恢复 → 执行质量报告（含 MAE/MFE）→ 结束后 AI 复盘。
 
 M4 只覆盖日线、单标的、现货做多与整笔成交；撮合引擎（`delta-core::sim`）按多标的固定排序设计，供 M6 回测复用。部分成交、止损限价、做空/衍生品、多标的训练和分钟级回放登记在 [#28](https://github.com/chialecode/delta/issues/28)。计划见 [PR #6 版本的 M4 计划](https://github.com/chialecode/delta/blob/0ba60104413135fe1da3dc034aea7b0dc8879a50/docs/delivery/stage-plan.md)，实现、审核结论与未测边界见 [M4 阶段报告](../evidence/2026-11-14-m4-stage-report.md)。
 
-## 6. M5：训练工作台（已完成，PR #9）
+## 6. M5：训练工作台（待在 D-43 基线上重建）
 
 按 D-33 / D-34，在 M4 训练内核之上做成可以日常使用的训练工作台，美股/ETF 与加密现货共用一套界面（不做期货、做空与保证金）：
 
@@ -104,7 +106,7 @@ M4 只覆盖日线、单标的、现货做多与整笔成交；撮合引擎（`d
 | AC-23 | UI 与 AI 在同范围/修订查询；重复/未知工具和错误协议 | 数值、质量、证据一致；schema/范围/错误/幂等遵守统一契约 |
 | AC-24 | Rust 多轮会话、原子压缩、恢复、换账户/模型、取消和晚到事件 | 原 scope 与事实引用不漂移；旧代次不能污染新运行；故障不标成功 |
 | AC-25 | Rust 工具/配置隔离探针与 OpenAI 两种协议 | 无任意文件/终端工具；不继承外部配置；两适配均验证工具配对、流式终态、部分流不重放、取消、鉴权和模型能力 |
-| AC-26 | 首屏/交互/列表/图表与取消的固定规模基准 | 按 NFR-03～05 实测并报告硬件、夹具规模、冷/暖口径、次数、原始样本及 p50/p95/p99；切片与实际 GPUI 帧分别记录；未测不宣称达标 |
+| AC-26 | 首屏/交互/列表/图表与取消的固定规模基准 | 按 NFR-03～05 实测并报告硬件、夹具规模、冷/暖口径、次数、原始样本及 p50/p95/p99；微基准与真实原生渲染帧分别记录；未测不宣称达标 |
 | AC-27 | Windows 干净安装、中文输入、键盘/缩放、离线、依赖来源 | 安装可运行且无需开发环境；静态 CRT、普通/延迟 DLL 导入通过自动验证；M3 起以按用户 `setup.exe` 静默安装、开始菜单与“应用和功能”卸载入口为准，干净机器另记人工结果；范围内操作可用；锁定与许可清单齐全 |
 | AC-28 | 标签复盘与未来 AI 草稿接受 | 统计显示样本/缺标签，草稿经用户接受及正常命令保存；不得直接改账本 |
 | AC-29 | M7 多周期实时、更多指标/节点扩展 | 逐新增能力补专门用例后验收；拒绝不支持能力；记录来源授权、延迟、类型与周期校验 |
@@ -117,4 +119,4 @@ M1 必过 AC-01～07、AC-09（账本/导入/备份子集）、AC-11（行情与
 
 ## 11. 测试与门禁
 
-- 已建立：`python scripts/check_docs.py`、`git diff --check`、`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked`，以及统一阶段门禁 `cargo run -p delta-cli -- verify-stage --stage M1|M2|M3|M4`（口径与静默规则见 [质量门禁](../dev-rules/quality-gates.md)，M4 结果见 [M4 阶段报告](../evidence/2026-11-14-m4-stage-report.md)）；`--stage M5` 由 B 在 M5 建立。
+- 当前已建立并生效：`python scripts/check_docs.py`、`python scripts/quick_gate.py`、`python scripts/collect_third_party_licenses.py --check`、`git diff --check`、`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked`，以及当前阶段门禁 `cargo run -p delta-cli -- verify-stage --stage M3 --plan-version 1.0 --installer --ui-smoke`（口径与静音规则见 [质量门禁](../dev-rules/quality-gates.md)）。M1/M2/M4/M5 业务阶段门禁随 D-43 剥离业务代码一并退役，将在对应业务模块重建时重新建立。

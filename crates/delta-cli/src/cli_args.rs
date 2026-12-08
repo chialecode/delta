@@ -1,9 +1,6 @@
 //! Shared strict CLI argument parser and terminal-safe RFC 8259 JSON output helpers.
 
-use chrono::NaiveDate;
 use delta_app::{sanitize_terminal_output, BuildChannel, ErrorEnvelope};
-use delta_core::parse_decimal_lossless;
-use rust_decimal::Decimal;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -265,10 +262,6 @@ impl ParsedFlags {
             .map(String::as_str)
     }
 
-    pub(crate) fn all(&self, flag: &str) -> &[String] {
-        self.values.get(flag).map_or(&[], Vec::as_slice)
-    }
-
     pub(crate) fn required(&self, action: &str, flag: &str) -> Result<String, ErrorEnvelope> {
         self.one(flag)
             .map(|s| s.trim().to_string())
@@ -302,48 +295,6 @@ impl ParsedFlags {
             })
             .transpose()
     }
-
-    pub(crate) fn opt_decimal(&self, flag: &str) -> Result<Option<Decimal>, ErrorEnvelope> {
-        self.one(flag)
-            .map(|raw| parse_dec_arg(flag, raw))
-            .transpose()
-    }
-
-    pub(crate) fn opt_date(&self, flag: &str) -> Result<Option<NaiveDate>, ErrorEnvelope> {
-        self.one(flag)
-            .map(|raw| parse_date_arg(flag, raw))
-            .transpose()
-    }
-}
-
-pub(crate) fn parse_dec_arg(flag: &str, raw: &str) -> Result<Decimal, ErrorEnvelope> {
-    parse_decimal_lossless(raw.trim()).map_err(|e| {
-        ErrorEnvelope::new(
-            "invalid_decimal",
-            format!("invalid decimal for {flag} ('{raw}'): {e}"),
-            false,
-        )
-    })
-}
-
-pub(crate) fn parse_usize_arg(flag: &str, raw: &str) -> Result<usize, ErrorEnvelope> {
-    raw.trim().parse::<usize>().map_err(|e| {
-        ErrorEnvelope::new(
-            "invalid_integer",
-            format!("invalid non-negative integer for {flag} ('{raw}'): {e}"),
-            false,
-        )
-    })
-}
-
-pub(crate) fn parse_date_arg(flag: &str, raw: &str) -> Result<NaiveDate, ErrorEnvelope> {
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|e| {
-        ErrorEnvelope::new(
-            "invalid_date",
-            format!("invalid date for {flag} ('{raw}', expected YYYY-MM-DD): {e}"),
-            false,
-        )
-    })
 }
 
 pub(crate) fn ensure_no_extra_args(action: &str, args: &[String]) -> Result<(), ErrorEnvelope> {
@@ -357,24 +308,6 @@ pub(crate) fn ensure_no_extra_args(action: &str, args: &[String]) -> Result<(), 
     Ok(())
 }
 
-/// True only when `--help` or `-h` appears as a standalone flag (not as the value of a preceding
-/// `--flag <value>` token).
-pub(crate) fn has_standalone_help_flag(args: &[String], value_flags: &[&str]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let tok = args[i].as_str();
-        if matches!(tok, "--help" | "-h") {
-            return true;
-        }
-        if tok.starts_with("--") && !tok.contains('=') && value_flags.contains(&tok) {
-            i += 2;
-            continue;
-        }
-        i += 1;
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,19 +319,21 @@ mod tests {
     #[test]
     fn extract_global_flags_supports_equals_and_rejects_missing_value() {
         let (g, rest) =
-            extract_global_flags(&s(&["delete", "--yes", "--data-dir=sandbox/dir"]), false)
+            extract_global_flags(&s(&["credential", "get", "--data-dir=sandbox/dir"]), false)
                 .unwrap();
         assert_eq!(g.data_dir, Some(PathBuf::from("sandbox/dir")));
-        assert_eq!(rest, s(&["delete", "--yes"]));
+        assert_eq!(rest, s(&["credential", "get"]));
 
         // Trailing `--data-dir` without a path MUST error (never silently fall back to default dir).
-        let err = extract_global_flags(&s(&["delete", "--yes", "--data-dir"]), false).unwrap_err();
+        let err =
+            extract_global_flags(&s(&["credential", "get", "--data-dir"]), false).unwrap_err();
         assert_eq!(err.code, "missing_arg");
 
-        let err = extract_global_flags(&s(&["delete", "--data-dir="]), false).unwrap_err();
+        let err = extract_global_flags(&s(&["credential", "--data-dir="]), false).unwrap_err();
         assert_eq!(err.code, "missing_arg");
 
-        let err = extract_global_flags(&s(&["init", "--channel", "bogus"]), false).unwrap_err();
+        let err =
+            extract_global_flags(&s(&["credential", "--channel", "bogus"]), false).unwrap_err();
         assert_eq!(err.code, "invalid_channel");
 
         let err =
@@ -413,18 +348,18 @@ mod tests {
     fn parsed_flags_rejects_unknown_and_inline_bool_values() {
         let spec = FlagSpec {
             value_flags: &["--version"],
-            switches: &["--yes"],
+            switches: &["--installer"],
             optional_value_flags: &[],
             aliases: &[],
         };
-        let err = ParsedFlags::parse("library delete", &s(&["--yes", "--datadir", "x"]), spec)
+        let err = ParsedFlags::parse("verify-stage", &s(&["--installer", "--datadir", "x"]), spec)
             .unwrap_err();
         assert_eq!(err.code, "unknown_flag");
 
-        let err = ParsedFlags::parse("library delete", &s(&["--yes=true"]), spec).unwrap_err();
+        let err = ParsedFlags::parse("verify-stage", &s(&["--installer=true"]), spec).unwrap_err();
         assert_eq!(err.code, "invalid_arg");
 
-        let parsed = ParsedFlags::parse("explain", &s(&["--version=bad"]), spec).unwrap();
+        let parsed = ParsedFlags::parse("release-verify", &s(&["--version=bad"]), spec).unwrap();
         let err = parsed
             .opt_parsed::<i64>("--version", "invalid_integer")
             .unwrap_err();
@@ -447,17 +382,5 @@ mod tests {
         assert!(rendered.contains("\\u009b"));
         let roundtrip: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(roundtrip, payload);
-    }
-
-    #[test]
-    fn standalone_help_flag_ignores_flag_values() {
-        assert!(!has_standalone_help_flag(
-            &s(&["--rationale", "-h", "--summary", "--help"]),
-            &["--rationale", "--summary"]
-        ));
-        assert!(has_standalone_help_flag(
-            &s(&["--rationale", "ok", "--help"]),
-            &["--rationale"]
-        ));
     }
 }

@@ -1,36 +1,25 @@
 mod cli_args;
 mod installer;
 mod packaging;
-mod training_cmd;
-mod verify;
 mod verify_common;
-mod verify_m2;
 mod verify_m3;
-mod verify_m4;
-mod verify_m5;
 
-use chrono::{NaiveDate, Utc};
+use chrono::Utc;
 use cli_args::{
     ensure_no_extra_args, extract_global_flags, print_error, print_json, FlagSpec, ParsedFlags,
 };
 use delta_app::{
-    apply_process_quiet_guards, resolve_app_paths, sanitize_terminal_output, AppService,
-    BuildChannel, CredentialStore, ErrorEnvelope, InstanceLock, LiveProbeResult, QuietJobObject,
+    apply_process_quiet_guards, resolve_app_paths, sanitize_terminal_output, BuildChannel,
+    CredentialStore, ErrorEnvelope, InstanceLock, QuietJobObject,
 };
-use delta_core::parse_decimal_lossless;
-use delta_data::{AccountBalanceSnapshotDto, StatementPreset};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
-use verify::run_verify_stage_m1;
-use verify_m2::{install_per_user_channel, run_verify_stage_m2, uninstall_per_user_channel};
 use verify_m3::run_verify_stage_m3;
-use verify_m4::run_verify_stage_m4;
-use verify_m5::run_verify_stage_m5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PocResultRecord {
@@ -66,7 +55,7 @@ pub struct VerifyStageReport {
     pub release_data_dir_touched: bool,
     pub poc_results: Vec<PocResultRecord>,
     pub case_results: Vec<CaseResultRecord>,
-    pub live_probes: Vec<LiveProbeResult>,
+    pub live_probes: Vec<serde_json::Value>,
     pub overall_status: String,
     pub gate_jobs: usize,
     pub process_priority: String,
@@ -98,21 +87,8 @@ fn main() -> ExitCode {
 
 fn print_usage() {
     println!(
-        "delta-cli (M5 v1.0) - financial data, ledger, training, installer and update operations\n\
+        "delta-cli (D-43 clean NSH shell baseline) - packaging, installer, credential, control and M3 gate operations\n\
          Subcommands:\n\
-         - init [--data-dir <dir>]\n\
-         - register --venue <NASDAQ|NYSE|OKX|BINANCE> --symbol <symbol> [--etf] [--data-dir <dir>]\n\
-         - import --account <id> --preset <preset> --file <path> [--commit] [--data-dir <dir>]\n\
-         - resolve-import --row-id <id> --include|--exclude [--data-dir <dir>]\n\
-         - sync [--symbol <id,...>] [--from <date>] [--until <exclusive-date>] [--fixtures <dir>] [--data-dir <dir>]\n\
-         - explain [--as-of <YYYY-MM-DD>] [--version <n>] [--data-dir <dir>]\n\
-         - reconcile --account <id> --asset <id> --observed <qty> [--data-dir <dir>]\n\
-         - quality [--data-dir <dir>]\n\
-         - backup --dir <path> [--data-dir <dir>]\n\
-         - restore --from <path> --to <path>\n\
-         - export --dir <path> [--data-dir <dir>]\n\
-         - library delete [--yes] [--data-dir <dir>]\n\
-         - training create|list|show|order|cancel|advance|note|finish|reveal|report|replay|retry|delete|redraw|start|pause|resume|fee-profiles|self-eval|evidence|prepare-data|account|history|modify|undo|abandon|restart|view|drawing [--data-dir <dir>]\n\
          - credential set|get|delete --provider <p> --user <u> --stdin [--prefix <pfx>]\n\
          - package-build [--identity delta-dev|delta-test|delta-dev-test] [--version <v>] [--out-dir <dir>] (installer in dist/; older ones of that identity removed)\n\
          - install-dev [--package <setup.exe>] (default: newest delta-dev installer in dist/; always starts the app again with --background)\n\
@@ -122,11 +98,8 @@ fn print_usage() {
          - update-test-source --release-dir <test release dir> [--seconds <n>] (loopback source for H-04)\n\
          - release-keygen [--key-file <file>] (default %APPDATA%/delta-release/update-signing.key; back up that file)\n\
          - control focus|quit-for-update [--identity <id>] [--timeout-secs <n>]\n\
-         - verify-stage --stage M1 --plan-version 2.6 [--live]\n\
-         - verify-stage --stage M2 --plan-version 1.0 [--live] [--ui-smoke] [--ui-bench]\n\
          - verify-stage --stage M3 --plan-version 1.0 [--installer] [--ui-smoke]\n\
-         - verify-stage --stage M4 --plan-version 1.0 [--ui-smoke] [--ui-bench]\n\
-         - verify-stage --stage M5 --plan-version 1.0 [--ui-smoke] [--ui-bench] [--live-data]\n\
+         - --build-info | --version | --help\n\
          Test and migration diagnostics only: package-portable-build, package-install, package-uninstall"
     );
 }
@@ -134,10 +107,6 @@ fn print_usage() {
 fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
     let sub = args[0].as_str();
     let tail = &args[1..];
-
-    if sub == "training" {
-        return training_cmd::run_training_command(args, None, None);
-    }
 
     let allow_raw_channel = matches!(sub, "package-install" | "package-uninstall");
     let (globals, sub_args) = extract_global_flags(tail, allow_raw_channel)?;
@@ -154,12 +123,6 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             false,
         ));
     }
-
-    let open_service = || -> Result<AppService, ErrorEnvelope> {
-        let paths = resolve_app_paths(channel_override, cli_data_dir.as_deref())
-            .map_err(|e| ErrorEnvelope::new("path_error", e.to_string(), false))?;
-        AppService::open(paths, "USD", "USD", "UTC", true)
-    };
 
     match sub {
         "--build-info" => {
@@ -179,9 +142,16 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        "package-build" | "install-dev" | "release-build" | "release-verify"
-        | "release-rehearse" | "release-keygen" | "control" | "update-test-source"
-        | "__migrate-portable" => installer_command(sub, &sub_args),
+        "package-build" | "installer-build" | "install-dev" | "release-build"
+        | "release-verify" | "release-rehearse" | "release-keygen" | "control"
+        | "update-test-source" | "__migrate-portable" => {
+            let canonical = if sub == "installer-build" {
+                "package-build"
+            } else {
+                sub
+            };
+            installer_command(canonical, &sub_args)
+        }
         "package-portable-build" => {
             let flags = ParsedFlags::parse(
                 "package-portable-build",
@@ -196,7 +166,7 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             let output = flags
                 .one("--out-dir")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| root.join(".local/reports/m2/packages"));
+                .unwrap_or_else(|| root.join(".local/reports/m3/portable"));
             let artifacts = packaging::build_packages(&root, &output)?;
             print_json(&artifacts);
             Ok(ExitCode::SUCCESS)
@@ -206,7 +176,6 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             Ok(ExitCode::SUCCESS)
         }
         "__internal-crash-test" => {
-            // S-10 self-test: verify SetErrorMode suppresses WER dialog on child abort
             apply_process_quiet_guards();
             std::process::abort();
         }
@@ -287,257 +256,6 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             println!("{}", sanitize_terminal_output(&val));
             Ok(ExitCode::SUCCESS)
         }
-        "init" => {
-            ensure_no_extra_args("init", &sub_args)?;
-            let svc = open_service()?;
-            print_json(svc.paths());
-            Ok(ExitCode::SUCCESS)
-        }
-        "register" => {
-            let flags = ParsedFlags::parse(
-                "register",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--venue", "--symbol"],
-                    switches: &["--etf"],
-                    ..Default::default()
-                },
-            )?;
-            let venue = flags.required("register", "--venue")?;
-            let symbol = flags.required("register", "--symbol")?;
-            let mut svc = open_service()?;
-            let id = svc.register_market_instrument(&venue, &symbol, flags.has("--etf"))?;
-            print_json(&serde_json::json!({"instrument_id": id}));
-            Ok(ExitCode::SUCCESS)
-        }
-        "import" => {
-            let flags = ParsedFlags::parse(
-                "import",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--account", "--preset", "--file"],
-                    switches: &["--commit"],
-                    ..Default::default()
-                },
-            )?;
-            let account = flags.one("--account").unwrap_or("ACC-DEFAULT");
-            let preset_str = flags.one("--preset").unwrap_or("generic");
-            let preset = StatementPreset::parse(preset_str).ok_or_else(|| {
-                ErrorEnvelope::new(
-                    "invalid_preset",
-                    format!("unknown statement preset '{preset_str}'"),
-                    false,
-                )
-            })?;
-            let file_path = flags.required("import", "--file")?;
-            let mut svc = open_service()?;
-            let (preview, receipt) = svc.import_statement(
-                account,
-                preset,
-                Path::new(&file_path),
-                flags.has("--commit"),
-            )?;
-            print_json(&serde_json::json!({
-                "preview": preview,
-                "receipt": receipt,
-            }));
-            Ok(ExitCode::SUCCESS)
-        }
-        "resolve-import" => {
-            let flags = ParsedFlags::parse(
-                "resolve-import",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--row-id"],
-                    switches: &["--include", "--exclude"],
-                    ..Default::default()
-                },
-            )?;
-            let row = flags.required("resolve-import", "--row-id")?;
-            if flags.has("--include") == flags.has("--exclude") {
-                return Err(ErrorEnvelope::new(
-                    "invalid_arg",
-                    "choose --include or --exclude",
-                    false,
-                ));
-            }
-            let mut svc = open_service()?;
-            let revision = svc.resolve_import_row(&row, flags.has("--include"))?;
-            print_json(&serde_json::json!({"ledger_revision": revision}));
-            Ok(ExitCode::SUCCESS)
-        }
-        "sync" => {
-            let flags = ParsedFlags::parse(
-                "sync",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--fixtures", "--until", "--from", "--symbol"],
-                    ..Default::default()
-                },
-            )?;
-            let fixtures = flags.one("--fixtures").map(PathBuf::from);
-            let until_opt = flags.opt_date("--until")?;
-            let from_opt = flags.opt_date("--from")?;
-            let raw_symbols = flags.one("--symbol").unwrap_or("").to_string();
-            let mut svc = open_service()?;
-            let summary = if let Some(fixtures_dir) = fixtures {
-                svc.sync_from_fixtures(&fixtures_dir)?
-            } else {
-                let end = until_opt.unwrap_or_else(|| Utc::now().date_naive());
-                let events = svc.load_all_ledger_events()?;
-                let start_default = events
-                    .iter()
-                    .map(|e| e.occurred_at.date_naive())
-                    .min()
-                    .unwrap_or(end - chrono::Duration::days(30));
-                let start = from_opt.unwrap_or(start_default);
-                let mut instruments = Vec::new();
-                for symbol in raw_symbols.split(',').filter(|s| !s.is_empty()) {
-                    instruments.push(svc.resolve_market_symbol(symbol)?);
-                }
-                svc.sync_market_data(&delta_app::SyncRequest {
-                    start,
-                    end,
-                    instruments,
-                    fx_pairs: vec![],
-                    use_configured_credentials: true,
-                    base_urls: BTreeMap::new(),
-                })?
-            };
-            print_json(&summary);
-            Ok(ExitCode::SUCCESS)
-        }
-        "explain" => {
-            let flags = ParsedFlags::parse(
-                "explain",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--as-of", "--version"],
-                    ..Default::default()
-                },
-            )?;
-            let as_of: NaiveDate = flags
-                .opt_date("--as-of")?
-                .unwrap_or_else(|| Utc::now().date_naive());
-            let version_opt: Option<i64> = flags.opt_parsed("--version", "invalid_integer")?;
-            let mut svc = open_service()?;
-            let version = version_opt.unwrap_or_else(|| svc.latest_dataset_version());
-            let summary = svc.evaluate_and_explain(as_of, version, None)?;
-            print_json(&summary);
-            Ok(ExitCode::SUCCESS)
-        }
-        "reconcile" => {
-            let flags = ParsedFlags::parse(
-                "reconcile",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--account", "--asset", "--observed"],
-                    ..Default::default()
-                },
-            )?;
-            let account = flags.one("--account").unwrap_or("ACC-DEFAULT");
-            let asset = flags.one("--asset").unwrap_or("USD").to_string();
-            let obs_str = flags.one("--observed").unwrap_or("0");
-            let obs = parse_decimal_lossless(obs_str)
-                .map_err(|e| ErrorEnvelope::new("invalid_decimal", e.to_string(), false))?;
-            let mut svc = open_service()?;
-            let issues = svc.reconcile_account(
-                account,
-                &[AccountBalanceSnapshotDto {
-                    asset_id: asset,
-                    quantity: obs,
-                    as_of: Utc::now(),
-                }],
-            )?;
-            print_json(&issues);
-            Ok(ExitCode::SUCCESS)
-        }
-        "quality" => {
-            ensure_no_extra_args("quality", &sub_args)?;
-            let svc = open_service()?;
-            let issues = svc.list_quality_issues()?;
-            print_json(&issues);
-            Ok(ExitCode::SUCCESS)
-        }
-        "backup" => {
-            let flags = ParsedFlags::parse(
-                "backup",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--dir"],
-                    ..Default::default()
-                },
-            )?;
-            let paths = resolve_app_paths(channel_override, cli_data_dir.as_deref())
-                .map_err(|e| ErrorEnvelope::new("path_error", e.to_string(), false))?;
-            let dir = flags
-                .one("--dir")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| paths.default_backup_dir.join("manual"));
-            let svc = AppService::open(paths, "USD", "USD", "UTC", true)?;
-            let manifest = svc.create_backup(&dir)?;
-            print_json(&manifest);
-            Ok(ExitCode::SUCCESS)
-        }
-        "restore" => {
-            let flags = ParsedFlags::parse(
-                "restore",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--from", "--to"],
-                    ..Default::default()
-                },
-            )?;
-            let from = flags.required("restore", "--from")?;
-            let to = flags.required("restore", "--to")?;
-            let manifest = AppService::restore_backup(Path::new(&from), Path::new(&to))?;
-            print_json(&manifest);
-            Ok(ExitCode::SUCCESS)
-        }
-        "export" => {
-            let flags = ParsedFlags::parse(
-                "export",
-                &sub_args,
-                FlagSpec {
-                    value_flags: &["--dir"],
-                    ..Default::default()
-                },
-            )?;
-            let paths = resolve_app_paths(channel_override, cli_data_dir.as_deref())
-                .map_err(|e| ErrorEnvelope::new("path_error", e.to_string(), false))?;
-            let dir = flags
-                .one("--dir")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| paths.default_export_dir.clone());
-            let svc = AppService::open(paths, "USD", "USD", "UTC", true)?;
-            let manifest = svc.export_library(&dir)?;
-            print_json(&manifest);
-            Ok(ExitCode::SUCCESS)
-        }
-        "library" => {
-            if sub_args.first().map(String::as_str) != Some("delete") {
-                return Err(ErrorEnvelope::new(
-                    "invalid_subcommand",
-                    "expected 'delta library delete [--yes]'",
-                    false,
-                ));
-            }
-            let flags = ParsedFlags::parse(
-                "library delete",
-                &sub_args[1..],
-                FlagSpec {
-                    switches: &["--yes"],
-                    ..Default::default()
-                },
-            )?;
-            let paths = resolve_app_paths(channel_override, cli_data_dir.as_deref())
-                .map_err(|e| ErrorEnvelope::new("path_error", e.to_string(), false))?;
-            let yes = flags.has("--yes");
-            let is_tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-            let res = AppService::delete_library(&paths.data_dir, yes, is_tty)?;
-            print_json(&res);
-            Ok(ExitCode::SUCCESS)
-        }
         "credential" => {
             let action = sub_args.first().map(String::as_str).unwrap_or("");
             if !matches!(action, "set" | "get" | "delete") {
@@ -559,7 +277,7 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             )?;
             let provider = flags.one("--provider").unwrap_or("tiingo");
             let user = flags.one("--user").unwrap_or("default");
-            // D-32: credentials are DPAPI-encrypted files in the library's data directory.
+            // D-32: credentials are DPAPI-encrypted files in the data directory.
             let paths = resolve_app_paths(channel_override, cli_data_dir.as_deref())
                 .map_err(|e| ErrorEnvelope::new("path_error", e.to_string(), false))?;
             let store = if let Some(pfx) = flags.one("--prefix") {
@@ -654,8 +372,8 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             let out_dir = flags
                 .one("--out-dir")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| root.join(".local/reports/m2/packages"));
-            let receipt = install_per_user_channel(&root, &local_app_data, ch, &out_dir)?;
+                .unwrap_or_else(|| root.join(".local/reports/m3/portable"));
+            let receipt = packaging::install(&root, &local_app_data, ch, &out_dir)?;
             print_json(&receipt);
             Ok(ExitCode::SUCCESS)
         }
@@ -676,7 +394,7 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
                     ErrorEnvelope::new("missing_localappdata", "LOCALAPPDATA is not set", false)
                 })?;
             let ch = globals.channel_raw.as_deref().unwrap_or("dev");
-            uninstall_per_user_channel(&local_app_data, ch)?;
+            packaging::uninstall(&local_app_data, ch)?;
             print_json(&serde_json::json!({
                 "status": "uninstalled",
                 "channel": ch,
@@ -690,39 +408,19 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
                 &sub_args,
                 FlagSpec {
                     value_flags: &["--stage", "--plan-version"],
-                    switches: &[
-                        "--live",
-                        "--ui-smoke",
-                        "--ui-bench",
-                        "--installer",
-                        "--live-data",
-                    ],
+                    switches: &["--installer", "--ui-smoke"],
                     ..Default::default()
                 },
             )?;
             let stage = flags.one("--stage").unwrap_or_default();
             let plan_ver = flags.one("--plan-version").unwrap_or_default();
-            let live_mode = flags.has("--live");
-            // D-30: stage labels are uppercase in documents; the CLI accepts either case.
-            if stage.eq_ignore_ascii_case("M1") && plan_ver == "2.6" {
-                run_verify_stage_m1(live_mode)
-            } else if stage.eq_ignore_ascii_case("M2") && plan_ver == "1.0" {
-                run_verify_stage_m2(live_mode, flags.has("--ui-smoke"), flags.has("--ui-bench"))
-            } else if stage.eq_ignore_ascii_case("M3") && plan_ver == "1.0" {
+            if stage.eq_ignore_ascii_case("M3") && plan_ver == "1.0" {
                 run_verify_stage_m3(flags.has("--installer"), flags.has("--ui-smoke"))
-            } else if stage.eq_ignore_ascii_case("M4") && plan_ver == "1.0" {
-                run_verify_stage_m4(flags.has("--ui-smoke"), flags.has("--ui-bench"))
-            } else if stage.eq_ignore_ascii_case("M5") && plan_ver == "1.0" {
-                run_verify_stage_m5(
-                    flags.has("--ui-smoke"),
-                    flags.has("--ui-bench"),
-                    flags.has("--live-data"),
-                )
             } else {
                 Err(ErrorEnvelope::new(
                     "invalid_verify_args",
                     format!(
-                        "expected '--stage M1 --plan-version 2.6', '--stage M2 --plan-version 1.0', '--stage M3 --plan-version 1.0', '--stage M4 --plan-version 1.0' or '--stage M5 --plan-version 1.0', got stage='{stage}' plan_version='{plan_ver}'"
+                        "expected '--stage M3 --plan-version 1.0', got stage='{stage}' plan_version='{plan_ver}'"
                     ),
                     false,
                 ))
@@ -773,8 +471,6 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                 Some(version) => version.to_string(),
                 None => installer::default_dev_version(&root, Utc::now())?,
             };
-            // Installers go to `dist/` (only the newest per identity is kept); build logs,
-            // metadata and scratch files stay under `.local/reports/m3/packages`.
             let dist = flags
                 .one("--out-dir")
                 .map(PathBuf::from)
@@ -812,7 +508,6 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                 Some(package) => PathBuf::from(package),
                 None => installer::latest_package(&root.join(installer::DIST_DIR), expected)?,
             };
-            // Keep `dist/` limited to installers: logs go to the workspace report directory.
             let log_dir = if root.join(installer::NSIS_TEMPLATE).is_file() {
                 root.join(".local/reports/m3/install-dev")
             } else {
@@ -821,8 +516,6 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                     .map(Path::to_path_buf)
                     .unwrap_or_else(env::temp_dir)
             };
-            // The receipt is also kept beside the setup logs (`install-dev.json` for delta-dev,
-            // `install-dev-<identity>.json` for the gate's test identity), failures too.
             let result = installer::install_dev(&package, expected, &log_dir);
             let written = match &result {
                 Ok(receipt) => receipt,
@@ -852,8 +545,6 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                 },
             )?;
             let root = root()?;
-            // `--test-identity` is the gate/H-04 rehearsal: a test-channel release signed with
-            // a separate throw-away key file (never the release key, D-32).
             let identity = if flags.has("--test-identity") {
                 InstallIdentity::Test
             } else {
@@ -867,7 +558,7 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                         "missing_arg",
                         "--test-identity requires --key-file <throw-away key>",
                         false,
-                    ))
+                    ));
                 }
             };
             let version = match (flags.one("--version"), identity) {
@@ -878,7 +569,7 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                         "missing_arg",
                         "--version 0.1.N required",
                         false,
-                    ))
+                    ));
                 }
             };
             let output = flags
@@ -952,7 +643,6 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                     ErrorEnvelope::new("missing_arg", "--identity required", false)
                 })?,
             };
-            // Installed CLIs only control their own identity; source builds only test identities.
             if own.map_or(!identity.is_test(), |own| own != identity) {
                 return Err(ErrorEnvelope::new(
                     "CONTROL_IDENTITY",
@@ -1006,7 +696,6 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
             }
             let directory = PathBuf::from(flags.required("__migrate-portable", "--install-dir")?);
             let result = installer::migrate_portable(&directory, identity);
-            // The installer passes its own /LOG= file: the report (or the error) goes there.
             if let Some(log) = flags.one("--log").filter(|log| !log.is_empty()) {
                 let line = match &result {
                     Ok(report) => serde_json::to_string(report).unwrap_or_default(),

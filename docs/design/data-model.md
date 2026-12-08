@@ -1,5 +1,8 @@
 # DELTA 数据模型设计
 
+> [!NOTE]
+> **D-43 重建基线**：本文保留为后续业务重建的目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块（见 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md)）。
+
 版本 0.8 · 2026-11-15 · 本文为完整产品逻辑模型；M1–M5 实际持久化子集见第 8 节与第 11 节，不能由目标表推定 M6 策略实验功能已存在。AI 会话所有权见 [上下文状态](context-state-management.md)。
 
 ## 1. 通用规则

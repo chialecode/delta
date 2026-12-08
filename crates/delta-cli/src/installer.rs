@@ -12,12 +12,12 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
+use delta_app::sha256_file;
 use delta_app::{
     run_quiet_command, run_quiet_command_with_timeout,
     update::{self, UpdateManifest},
     validate_package_version, ControlCommand, ControlStatus, ErrorEnvelope, InstallIdentity,
 };
-use delta_data::sha256_file;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -297,7 +297,7 @@ impl PackagingContext {
             ));
         }
         let makensis = find_makensis(&root)?;
-        let fingerprint = crate::verify::source_fingerprint(&root)?;
+        let fingerprint = crate::verify_common::source_fingerprint(&root)?;
         fs::create_dir_all(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
         let output = plain_canonical(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
         let licenses = collect_workspace_licenses(&root, &output, false)?;
@@ -491,7 +491,7 @@ impl PackagingContext {
             serde_json::to_vec_pretty(&artifact).map_err(|e| failure("INSTALLER_SIDECAR", e))?,
         )
         .map_err(|e| failure("INSTALLER_SIDECAR", e))?;
-        if crate::verify::source_fingerprint(&self.root)? != self.fingerprint {
+        if crate::verify_common::source_fingerprint(&self.root)? != self.fingerprint {
             return Err(failure(
                 "PACKAGE_SOURCE_CHANGED",
                 "source changed during packaging; artifacts are not accepted",

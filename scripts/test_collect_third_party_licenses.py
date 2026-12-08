@@ -36,6 +36,8 @@ class LicenseAuditTests(unittest.TestCase):
             "Apache-2.0 AND ISC": ("Apache-2.0", "ISC"),
             "(MIT OR Apache-2.0) AND Unicode-3.0": ("MIT", "Unicode-3.0"),
             "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT": ("MIT",),
+            "Apache-2.0 WITH LLVM-exception": ("Apache-2.0 WITH LLVM-exception",),
+            "CDLA-Permissive-2.0": ("CDLA-Permissive-2.0",),
             "MIT / Apache-2.0": ("MIT",),
             "MIT-0": ("MIT-0",),
         }
@@ -45,6 +47,21 @@ class LicenseAuditTests(unittest.TestCase):
         for expression in ("MIT AND GPL-3.0-only", "MIT AND", "(MIT OR ISC", "MIT$", "MIT OR )"):
             with self.subTest(expression=expression), self.assertRaises(ValueError):
                 licenses.selected_licenses(expression)
+
+        llvm_text = (
+            b"Apache License Version 2.0. Definitions.\n"
+            + b"Standard terms.\n" * 15
+            + b"--- LLVM Exceptions to the Apache 2.0 License ----\n"
+            + b"portions of this Software are embedded into an Object form of such source code.\n"
+        )
+        cdla_text = (
+            b"# Community Data License Agreement - Permissive - Version 2.0\n"
+            + b"A Data Recipient may use, modify, and share the Data.\n" * 6
+        )
+        self.assertTrue(licenses.matches(llvm_text, "Apache-2.0 WITH LLVM-exception"))
+        self.assertFalse(licenses.matches(APACHE, "Apache-2.0 WITH LLVM-exception"))
+        self.assertTrue(licenses.matches(cdla_text, "CDLA-Permissive-2.0"))
+        self.assertFalse(licenses.matches(MIT, "CDLA-Permissive-2.0"))
 
     def test_notice_alone_does_not_satisfy_mandatory_license(self):
         with tempfile.TemporaryDirectory(prefix="delta-license-regression-") as directory:
@@ -185,22 +202,72 @@ class LicenseAuditTests(unittest.TestCase):
         notices_text = notices_bytes.decode("utf-8")
         self.assertIn("DELTA is licensed under the MIT License (see LICENSE).", notices_text)
         for required in (
-            "dwrote",
-            "option-ext",
-            "cbindgen",
-            "MPL-2.0",
+            "nsh-core",
+            "nsh-longbridge",
+            "winx",
+            "Apache-2.0 WITH LLVM-exception",
+            "CDLA-Permissive-2.0",
             "NSIS 3.13",
-            "exchange_calendars",
             "Apache License",
             "Version 2.0, January 2004",
             "END OF TERMS AND CONDITIONS",
         ):
             self.assertIn(required, notices_text)
+        self.assertEqual(licenses.main(["--check"]), 0)
 
-        fixture_license = (root / "tests/fixtures/calendar/LICENSE-exchange_calendars").read_bytes()
-        self.assertNotIn(b"\r", fixture_license)
-        self.assertTrue(licenses.matches(fixture_license, "Apache-2.0"))
-        self.assertIn(b"Copyright 2018 Quantopian, Inc.", fixture_license)
+    def test_with_expression_spdx_fallback_splits_urls_and_sanitizes_filename(self):
+        urls = licenses._spdx_standard_urls("Apache-2.0 WITH LLVM-exception")
+        self.assertEqual(len(urls), 2)
+        self.assertTrue(urls[0].endswith("/text/Apache-2.0.txt"))
+        self.assertTrue(urls[1].endswith("/text/LLVM-exception.txt"))
+        for url in urls:
+            self.assertNotIn(" ", url)
+        self.assertEqual(
+            licenses._safe_selection_slug("Apache-2.0 WITH LLVM-exception"),
+            "Apache-2.0-WITH-LLVM-exception",
+        )
+
+        llvm_exc = (
+            b"---- LLVM Exceptions to the Apache 2.0 License ----\n"
+            b"As an exception, if, as a result of your compiling your source code, portions\n"
+            b"of this Software are embedded into an Object form of such source code, you\n"
+            b"may redistribute such embedded portions in such Object form.\n"
+        )
+        apache_bytes = licenses.APACHE_2_0_TEXT.encode("utf-8")
+        with tempfile.TemporaryDirectory(prefix="delta-license-with-") as directory:
+            root = Path(directory)
+            src = root / "crate"
+            src.mkdir()
+            (src / "Cargo.toml").write_text('[package]\nname="x"\nversion="0.1.0"\n', encoding="utf-8")
+            pkg = {
+                "id": "x 0.1.0",
+                "name": "x",
+                "version": "0.1.0",
+                "license": "Apache-2.0 WITH LLVM-exception",
+                "manifest_path": str(src / "Cargo.toml"),
+            }
+            out = root / "out"
+            out.mkdir()
+            fake_cache = root / "cache"
+            def fake_fetch(url: str):
+                if url.endswith("/text/Apache-2.0.txt"):
+                    return apache_bytes
+                if url.endswith("/text/LLVM-exception.txt"):
+                    return llvm_exc
+                return None
+
+            with patch.object(licenses, "CACHE", fake_cache), patch.object(
+                licenses, "fetch", side_effect=fake_fetch
+            ):
+                attr = licenses.collect(pkg, out)
+            self.assertTrue(attr["standard_text_with_source_fallback"])
+            self.assertEqual(
+                attr["obligation_files"]["Apache-2.0 WITH LLVM-exception"],
+                ["collected-Apache-2.0-WITH-LLVM-exception.txt"],
+            )
+            collected = out / attr["directory"] / "collected-Apache-2.0-WITH-LLVM-exception.txt"
+            self.assertTrue(collected.is_file())
+            self.assertTrue(licenses.matches(collected.read_bytes(), "Apache-2.0 WITH LLVM-exception"))
 
 
 if __name__ == "__main__":

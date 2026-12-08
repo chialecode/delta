@@ -8,26 +8,18 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-delta-core = { path = "../delta-core" }
-delta-data = { path = "../delta-data" }
-delta-model = { path = "../delta-model" }
-rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
-chrono-tz.workspace = true
 uuid.workspace = true
 sha2.workspace = true
 hex.workspace = true
-rusqlite.workspace = true
-csv.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 semver.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
 reqwest.workspace = true
-zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

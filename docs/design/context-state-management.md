@@ -1,5 +1,8 @@
 # AI 上下文、会话与运行状态
 
+> [!NOTE]
+> **D-43 重建基线**：本文保留为后续业务重建的目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块（见 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md)）。
+
 版本 0.4 · 2026-11-08。按 D-08 使用 Rust 应用编排与 SQLite 会话仓储，通信由 [模型客户端](rust-model-client.md)承担。参考 Codex 的历史配对与压缩设计，不移植编码工作流。
 
 ## 1. 状态所有权
