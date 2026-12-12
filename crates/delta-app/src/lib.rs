@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod error;
 pub mod identity;
 pub mod instance;
+pub mod market_data;
 pub mod paths;
 pub mod process;
 pub mod update;

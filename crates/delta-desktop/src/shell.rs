@@ -22,7 +22,7 @@ use delta_app::{
     InstallIdentity, InstanceLock, QuietJobObject, ResolvedAppPaths, SingleInstance,
 };
 use nsh_core::{
-    desktop::{QuitMode, WindowAttributes},
+    desktop::{QuitMode, WindowAttributes, WindowKind},
     element::desktop::{
         current_window, on_app_quit, on_reopen, quit as quit_app, set_quit_mode,
         window as app_window, WindowRef,
@@ -45,9 +45,13 @@ use crate::settings::{
     layout_config_path, load_or_default_layout, save_layout_config, save_shell_state,
     write_settings_atomic, ShellLayoutConfig, ShellStateSnapshot,
 };
+use crate::settings_window::settings_window_root;
+use crate::state::WorkspaceState;
+use crate::titlebar::immersive_title_bar_options;
 use crate::tray::{
     decide_startup_mode, decide_window_close, BackgroundStartupMode, CloseDecision, TrayCommand,
 };
+use crate::workspace::workspace_root;
 
 #[derive(Debug, Clone)]
 struct ShellRuntimeConfig {
@@ -170,6 +174,13 @@ pub fn ShellApp() -> impl IntoElement {
             .map(|dir| load_or_default_layout(dir).0)
             .unwrap_or_default(),
     );
+    let workspace_state = WorkspaceState::new(
+        cfg.display_name.clone(),
+        cfg.data_dir.clone(),
+        layout_state.get(),
+    );
+    provide_context(workspace_state);
+    workspace_state.install_workspace_download_poller();
 
     let reveal_window: Rc<dyn Fn()> = Rc::new(move || {
         crate::tray::set_hidden_in_tray(false);
@@ -187,6 +198,15 @@ pub fn ShellApp() -> impl IntoElement {
     {
         let reveal = Rc::clone(&reveal_window);
         on_reopen(move || reveal());
+    }
+
+    {
+        let reveal = Rc::clone(&reveal_window);
+        effect(move || {
+            if workspace_state.main_focus_nonce.get() > 0 {
+                untracked(|| reveal());
+            }
+        });
     }
 
     on_app_quit(|| async {
@@ -267,74 +287,104 @@ pub fn ShellApp() -> impl IntoElement {
     let minimize_on_start = cfg.startup_mode == BackgroundStartupMode::MinimizedTaskbar;
     let mut attrs = WindowAttributes::default();
     attrs.close_on_press = Some(false);
+    attrs.title_bar = Some(immersive_title_bar_options());
     attrs.min_size = Some(Some(size(px(960.0), px(600.0))));
     if minimize_on_start {
         attrs.activate = Some(false);
     }
 
-    let win = app_window()
+    let data_dir_for_close = cfg.data_dir.clone();
+    let main_window_el = app_window()
         .id("main")
-        .title(cfg.display_name)
+        .title(cfg.display_name.clone())
         .default_size(size(px(1280.0), px(800.0)))
         .restore_bounds(!minimize_on_start)
         .open(visible)
-        .attributes(attrs);
-
-    let data_dir_for_close = cfg.data_dir.clone();
-    win.on_close_press(move |_| {
-        // Reload close_action from disk in case settings changed outside the shell.
-        if let Some(dir) = data_dir_for_close.as_deref() {
-            let (fresh, _) = load_or_default_layout(dir);
-            layout_state.replace(fresh);
-        }
-        let close_action = layout_state.with(|l| l.close_action);
-        match decide_window_close(
-            close_action,
-            crate::tray::is_active(),
-            crate::tray::is_force_exiting(),
-        ) {
-            CloseDecision::AllowImmediateClose => {
-                cleanup_runtime_on_exit();
-                quit_app();
-            }
-            CloseDecision::HideToTray => {
-                crate::tray::set_hidden_in_tray(true);
-                visible.set(false);
-            }
-            CloseDecision::GracefulQuit => {
-                if quit_requested_once.replace(true) {
-                    crate::tray::mark_force_exit();
+        .attributes(attrs)
+        .on_close_press(move |_| {
+            // Reload close_action from disk in case settings changed outside the shell.
+            let close_action = if let Some(dir) = data_dir_for_close.as_deref() {
+                let (fresh, _) = load_or_default_layout(dir);
+                layout_state.replace(fresh);
+                layout_state.with(|l| l.close_action)
+            } else {
+                workspace_state.close_action.get_untracked()
+            };
+            match decide_window_close(
+                close_action,
+                crate::tray::is_active(),
+                crate::tray::is_force_exiting(),
+            ) {
+                CloseDecision::AllowImmediateClose => {
                     cleanup_runtime_on_exit();
                     quit_app();
-                } else if pending_exit.with(|p| p.is_none()) {
-                    pending_exit.replace(Some(PendingExit::new(ExitReason::UserQuit)));
                 }
-            }
-        }
-    })
-    .content(move || {
-        let current = current_window();
-        if focus_on_open.replace(false) {
-            current.focus();
-        }
-        // `WindowMode` only defines `Normal`/`Maximized`/`FullScreen`; minimize once after
-        // `first_show` reports the window visible so `SW_SHOWNOACTIVATE` cannot undo it.
-        if minimize_on_start {
-            let win_for_min = current.clone();
-            effect(move || {
-                if let Some(st) = win_for_min.state() {
-                    if st.visible && !st.minimized && !minimized_once.replace(true) {
-                        win_for_min.minimize();
+                CloseDecision::HideToTray => {
+                    workspace_state.close_settings_window();
+                    crate::tray::set_hidden_in_tray(true);
+                    visible.set(false);
+                }
+                CloseDecision::GracefulQuit => {
+                    if quit_requested_once.replace(true) {
+                        crate::tray::mark_force_exit();
+                        cleanup_runtime_on_exit();
+                        quit_app();
+                    } else if pending_exit.with(|p| p.is_none()) {
+                        pending_exit.replace(Some(PendingExit::new(ExitReason::UserQuit)));
                     }
                 }
+            }
+        })
+        .content(move || {
+            let current = current_window();
+            if focus_on_open.replace(false) {
+                current.focus();
+            }
+            // `WindowMode` only defines `Normal`/`Maximized`/`FullScreen`; minimize once after
+            // `first_show` reports the window visible so `SW_SHOWNOACTIVATE` cannot undo it.
+            if minimize_on_start {
+                let win_for_min = current.clone();
+                effect(move || {
+                    if let Some(st) = win_for_min.state() {
+                        if st.visible && !st.minimized && !minimized_once.replace(true) {
+                            win_for_min.minimize();
+                        }
+                    }
+                });
+            }
+            main_win.replace(Some(current));
+            cleanup(move || {
+                main_win.replace(None);
             });
-        }
-        main_win.replace(Some(current));
-        cleanup(move || {
-            main_win.replace(None);
+            workspace_root()
         });
-        empty_shell_content()
-    })
+
+    let mut settings_attrs = WindowAttributes::default();
+    settings_attrs.title_bar = Some(immersive_title_bar_options());
+    settings_attrs.resizable = Some(true);
+    settings_attrs.min_size = Some(Some(size(px(640.0), px(420.0))));
+    settings_attrs.close_on_escape = Some(true);
+
+    let settings_win = app_window()
+        .id("settings")
+        .kind(WindowKind::Normal)
+        .title(format!("{} - 设置", cfg.display_name))
+        .default_size(size(px(760.0), px(540.0)))
+        .open(workspace_state.settings_window_open)
+        .on_open_change(move |e| workspace_state.settings_window_open.set(e.open))
+        .attributes(settings_attrs)
+        .content(move || {
+            let win = current_window();
+            let initial_nonce = workspace_state.settings_focus_nonce.get_untracked();
+            effect(move || {
+                if workspace_state.settings_focus_nonce.get() > initial_nonce {
+                    win.focus();
+                }
+            });
+            settings_window_root()
+        });
+
+    view().child(main_window_el).child(settings_win)
 }
 
 fn advance_pending_exit(
@@ -1271,18 +1321,38 @@ mod tests {
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
+    use crate::settings::{ActivePage, ThemeMode};
+    use crate::tray::CloseAction;
+
+    static SHELL_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn desktop_engine_config(root: Root) -> EngineConfig {
+        let mut config = EngineConfig::new(root);
+        config.environment.os = nsh_core::platform::Os::Windows;
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        config
+    }
+
     #[test]
     fn empty_shell_app_mounts_cleanly_headless_with_zero_visible_windows() {
+        let _guard = lock_or_recover(&SHELL_TEST_LOCK);
         apply_process_quiet_guards();
         set_shell_config(ShellRuntimeConfig::default());
 
-        let mut app = Headless::start(EngineConfig::new(Root::of::<ShellApp>()))
+        let mut app = Headless::start(desktop_engine_config(Root::of::<ShellApp>()))
             .expect("headless NSH engine starts");
-        app.wait_for("id:delta-empty-shell")
-            .expect("empty shell container mounts");
-        app.wait_for("DELTA").expect("DELTA empty header mounts");
-        assert!(app.screen().shows("DELTA"));
-        assert_eq!(app.screen().count("id:delta-empty-shell"), Ok(1));
+        app.wait_for("id:delta-workspace-root")
+            .expect("workspace root container mounts");
+        app.wait_for("id:main-titlebar")
+            .expect("main immersive titlebar mounts");
+        app.wait_for("id:nav-page-chart")
+            .expect("left rail Chart nav mounts");
+        app.wait_for("id:nav-page-data")
+            .expect("left rail Data nav mounts");
+        app.wait_for("id:right-icon-rail")
+            .expect("far-right icon rail mounts");
+        assert_eq!(app.window_ids(), Ok(vec!["main".to_string()]));
+        assert_eq!(app.screen().count("id:delta-workspace-root"), Ok(1));
         assert_eq!(
             count_visible_windows_for_current_process(),
             0,
@@ -1291,7 +1361,271 @@ mod tests {
     }
 
     #[test]
+    fn shell_app_standalone_settings_window_is_non_modal_and_live_synced() {
+        let _guard = lock_or_recover(&SHELL_TEST_LOCK);
+        apply_process_quiet_guards();
+
+        let base = std::env::var_os("DELTA_TEST_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let owned = VerificationDirectory::create(&base, "multiwin_settings").unwrap();
+        set_shell_config(ShellRuntimeConfig {
+            display_name: "DELTA".to_string(),
+            data_dir: Some(owned.path.clone()),
+            startup_mode: BackgroundStartupMode::NormalWindow,
+            start_visible: true,
+            enable_lifecycle_tick: false,
+        });
+
+        let mut app = Headless::start(desktop_engine_config(Root::of::<ShellApp>()))
+            .expect("headless NSH multi-window shell starts");
+        app.set_viewport(size(px(1280.0), px(800.0)))
+            .expect("set main window viewport");
+        app.wait_for("id:delta-workspace-root")
+            .expect("workspace root mounts");
+        app.wait_for("id:main-titlebar")
+            .expect("main immersive titlebar mounts");
+        assert_eq!(app.window_ids(), Ok(vec!["main".to_string()]));
+
+        // 1. Open standalone Settings window from Main left icon rail.
+        app.press("id:left-rail-settings-btn")
+            .expect("open standalone Settings window");
+        app.wait_for("id:delta-settings-window")
+            .expect("standalone Settings window mounts");
+        app.wait_for("id:settings-titlebar")
+            .expect("settings immersive titlebar mounts");
+        app.wait_for("id:settings-category-sidebar")
+            .expect("settings category sidebar mounts");
+        assert_eq!(
+            app.window_ids(),
+            Ok(vec!["main".to_string(), "settings".to_string()])
+        );
+
+        // 2. Switch categories inside Settings window and modify preferences.
+        app.press("id:settings-cat-window")
+            .expect("switch to WindowBehavior category");
+        app.wait_for("id:settings-panel-window")
+            .expect("WindowBehavior panel visible");
+        app.press("id:settings-win-close-quit")
+            .expect("toggle close action to Quit");
+
+        app.press("id:settings-cat-chart")
+            .expect("switch to ChartDefaults category");
+        app.wait_for("id:settings-panel-chart")
+            .expect("ChartDefaults panel visible");
+        app.press("id:settings-win-chart-grid")
+            .expect("toggle show_grid off");
+
+        app.press("id:settings-cat-appearance")
+            .expect("switch to Appearance category");
+        app.wait_for("id:settings-panel-appearance")
+            .expect("Appearance panel visible");
+        app.press("id:settings-win-theme-dark")
+            .expect("switch theme to Dark");
+
+        // 3. While Settings is STILL OPEN, freely interact with Main (non-modal verification).
+        app.press("id:nav-page-data")
+            .expect("navigate Main to Data page while Settings is open");
+        app.wait_for("id:delta-data-page")
+            .expect("Main switches to Data page cleanly");
+        app.press("id:right-rail-data-activity")
+            .expect("open Main DataActivity right sidebar while Settings is open");
+        app.wait_for("id:data-right-activity")
+            .expect("Main right sidebar opens cleanly");
+        assert_eq!(
+            app.window_ids(),
+            Ok(vec!["main".to_string(), "settings".to_string()]),
+            "Settings window must remain open while interacting with Main"
+        );
+
+        // 4. Switch Main back to Chart, then click Settings again to refocus Settings without
+        //    spawning a duplicate window.
+        app.press("id:nav-page-chart")
+            .expect("switch Main back to Chart page");
+        app.wait_for("id:delta-chart-page")
+            .expect("Main returns to Chart page");
+        app.press("id:left-rail-settings-btn")
+            .expect("click Settings button while Settings is already open");
+        assert_eq!(
+            app.window_ids().expect("query window ids").len(),
+            2,
+            "refocusing Settings must not spawn duplicate windows"
+        );
+        assert!(
+            app.window_state("settings")
+                .expect("query settings window state")
+                .expect("settings window exists")
+                .focused,
+            "refocusing Settings must bring Settings window to foreground"
+        );
+        assert!(
+            !app.window_state("main")
+                .expect("query main window state")
+                .expect("main window exists")
+                .focused,
+            "Main must not hold foreground focus while Settings is focused"
+        );
+
+        // 5. Clicking "前往数据页面" inside Settings navigates Main to Data page AND brings
+        //    Main window to the foreground while keeping Settings open.
+        app.press("id:settings-cat-about")
+            .expect("switch to DataAndAbout category");
+        app.wait_for("id:settings-panel-about")
+            .expect("DataAndAbout panel visible");
+        app.press("id:settings-win-goto-data")
+            .expect("click goto-data button inside standalone Settings");
+        app.wait_for("id:delta-data-page")
+            .expect("Main navigates to Data page from Settings CTA");
+        assert!(
+            app.window_state("main")
+                .expect("query main window state after goto-data")
+                .expect("main window exists")
+                .focused,
+            "clicking settings-win-goto-data must bring Main window to foreground"
+        );
+        assert!(
+            !app.window_state("settings")
+                .expect("query settings window state after goto-data")
+                .expect("settings window exists")
+                .focused,
+            "Settings window must yield focus to Main after goto-data"
+        );
+        assert_eq!(
+            app.window_ids(),
+            Ok(vec!["main".to_string(), "settings".to_string()]),
+            "Settings window remains open (non-modal) after focusing Main"
+        );
+
+        // 6. Close Settings window via native close button; Main remains open & healthy.
+        app.press_window_close("settings")
+            .expect("close standalone Settings window");
+        app.wait_for_gone("id:delta-settings-window", Duration::from_secs(2))
+            .expect("Settings window unmounts on close");
+        assert_eq!(app.window_ids(), Ok(vec!["main".to_string()]));
+        assert_eq!(app.screen().count("id:delta-workspace-root"), Ok(1));
+        assert_eq!(app.screen().count("id:delta-data-page"), Ok(1));
+
+        // 7. Reopen Settings via left rail, refocus Main via goto-data, then refocus reopened
+        //    Settings cleanly without creating duplicates.
+        app.press("id:left-rail-settings-btn")
+            .expect("reopen standalone Settings window after close");
+        app.wait_for("id:delta-settings-window")
+            .expect("standalone Settings window remounts");
+        assert_eq!(
+            app.window_ids(),
+            Ok(vec!["main".to_string(), "settings".to_string()])
+        );
+        assert!(
+            app.window_state("settings")
+                .expect("query reopened settings state")
+                .expect("settings window exists")
+                .focused,
+            "reopened Settings window must acquire focus"
+        );
+        app.press("id:settings-win-goto-data")
+            .expect("refocus Main from reopened Settings");
+        assert!(
+            app.window_state("main")
+                .expect("query main window state after second goto-data")
+                .expect("main window exists")
+                .focused,
+            "goto-data from reopened Settings must focus Main"
+        );
+        app.press("id:left-rail-settings-btn")
+            .expect("refocus reopened Settings window");
+        assert_eq!(
+            app.window_ids()
+                .expect("query window ids after refocus")
+                .len(),
+            2,
+            "refocusing reopened Settings must not spawn duplicate windows"
+        );
+        assert!(
+            app.window_state("settings")
+                .expect("query refocused settings state")
+                .expect("settings window exists")
+                .focused,
+            "refocusing reopened Settings must bring Settings back to foreground"
+        );
+
+        // 8. Close reopened Settings cleanly.
+        app.press_window_close("settings")
+            .expect("close reopened standalone Settings window");
+        app.wait_for_gone("id:delta-settings-window", Duration::from_secs(2))
+            .expect("reopened Settings window unmounts on close");
+        assert_eq!(app.window_ids(), Ok(vec!["main".to_string()]));
+
+        // Verify persisted preferences from both windows.
+        let (reloaded, fallback) = load_or_default_layout(&owned.path);
+        assert!(fallback.is_none());
+        assert_eq!(reloaded.close_action, CloseAction::Quit);
+        assert_eq!(reloaded.theme_mode, ThemeMode::Dark);
+        assert!(!reloaded.chart_display.show_grid);
+        assert_eq!(reloaded.active_page, ActivePage::Data);
+
+        assert_eq!(
+            count_visible_windows_for_current_process(),
+            0,
+            "D-25 violation: multi-window headless test must create 0 visible OS windows"
+        );
+        owned.cleanup().unwrap();
+    }
+
+    #[test]
+    fn shell_app_hide_main_to_tray_closes_standalone_settings_window() {
+        let _guard = lock_or_recover(&SHELL_TEST_LOCK);
+        let _tray_guard = crate::tray::activate_for_test();
+        apply_process_quiet_guards();
+
+        let base = std::env::var_os("DELTA_TEST_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let owned = VerificationDirectory::create(&base, "hide_tray_settings").unwrap();
+        set_shell_config(ShellRuntimeConfig {
+            display_name: "DELTA".to_string(),
+            data_dir: Some(owned.path.clone()),
+            startup_mode: BackgroundStartupMode::NormalWindow,
+            start_visible: true,
+            enable_lifecycle_tick: false,
+        });
+
+        let mut app = Headless::start(desktop_engine_config(Root::of::<ShellApp>()))
+            .expect("headless NSH multi-window shell starts");
+        app.wait_for("id:delta-workspace-root")
+            .expect("workspace root mounts");
+
+        app.press("id:left-rail-settings-btn")
+            .expect("open standalone Settings window");
+        app.wait_for("id:delta-settings-window")
+            .expect("standalone Settings window mounts");
+        assert_eq!(
+            app.window_ids(),
+            Ok(vec!["main".to_string(), "settings".to_string()])
+        );
+
+        // Default CloseAction is MinimizeToTray; closing Main hides it to tray AND closes Settings.
+        app.press_window_close("main")
+            .expect("close Main window to tray");
+        app.wait_for_gone("id:delta-settings-window", Duration::from_secs(2))
+            .expect("Settings window closes when Main hides to tray");
+        app.wait_for_gone("id:delta-workspace-root", Duration::from_secs(2))
+            .expect("Main window hides to tray");
+        assert_eq!(app.window_ids(), Ok(Vec::<String>::new()));
+        assert!(
+            crate::tray::is_hidden_in_tray(),
+            "Main window close with MinimizeToTray must mark hidden_in_tray"
+        );
+        assert_eq!(
+            count_visible_windows_for_current_process(),
+            0,
+            "D-25 violation: tray-hide headless test must create 0 visible OS windows"
+        );
+        owned.cleanup().unwrap();
+    }
+
+    #[test]
     fn empty_shell_page_component_mounts_cleanly_headless() {
+        let _guard = lock_or_recover(&SHELL_TEST_LOCK);
         apply_process_quiet_guards();
         set_shell_config(ShellRuntimeConfig::default());
 
