@@ -1,6 +1,7 @@
 //! Pure inline Lucide-style SVG icon helpers using `stroke="currentColor"` so every icon
 //! inherits parent foreground color and adapts automatically across light/dark themes and active states.
 
+use delta_app::market_data::DrawingLineStyle;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::{px, svg, IntoElement, Styled};
 
@@ -56,7 +57,7 @@ pub const ICON_LOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 
 pub const ICON_UNLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>"#;
 
-pub const ICON_SYNC_TF: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>"#;
+pub const ICON_SYNC_TF: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="15"/><line x1="9" y1="21" x2="9" y2="12"/><line x1="14" y1="21" x2="14" y2="17"/><line x1="19" y1="21" x2="19" y2="13"/><path d="M12 11 L19 4 L21 6 L14 13 L11 14 Z"/></svg>"#;
 
 pub const ICON_ROTATE_CCW: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>"#;
 
@@ -65,6 +66,10 @@ pub const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 pub const ICON_CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"#;
 
 pub const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
+
+pub const ICON_CHEVRON_UP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>"#;
+
+pub const ICON_CHECK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"#;
 
 /// Render an inline SVG icon sized to `size_px x size_px`.
 pub fn svg_icon(markup: &'static str, size_px: f32) -> impl IntoElement {
@@ -198,6 +203,60 @@ pub fn icon_chevron_down(size_px: f32) -> impl IntoElement {
     svg_icon(ICON_CHEVRON_DOWN, size_px)
 }
 
+pub fn icon_chevron_up(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_CHEVRON_UP, size_px)
+}
+
+pub fn icon_check(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_CHECK, size_px)
+}
+
+/// Visual horizontal line preview SVG matching an exact stroke thickness (`width_px`).
+pub fn icon_line_width_preview(width_px: f32, length_px: f32) -> impl IntoElement {
+    let stroke_w = if width_px.is_finite() {
+        width_px.clamp(0.5, 8.0)
+    } else {
+        1.5
+    };
+    let w = if length_px.is_finite() {
+        length_px.max(8.0)
+    } else {
+        20.0
+    };
+    let h = 12.0_f32;
+    let markup = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" fill="none"><line x1="0" y1="6" x2="{w}" y2="6" stroke="currentColor" stroke-width="{stroke_w:.2}" stroke-linecap="butt"/></svg>"#
+    );
+    svg(ImageSrc::svg_markup(&markup))
+        .w(px(w))
+        .h(px(h))
+        .flex_shrink_0()
+}
+
+/// Visual horizontal line preview SVG showing the exact dash pattern of `style`.
+pub fn icon_line_style_preview(style: DrawingLineStyle, length_px: f32) -> impl IntoElement {
+    let w = if length_px.is_finite() {
+        length_px.max(12.0)
+    } else {
+        22.0
+    };
+    let h = 12.0_f32;
+    let dash_attr = match style {
+        DrawingLineStyle::Solid => "",
+        DrawingLineStyle::Dashed => r#" stroke-dasharray="7 3""#,
+        DrawingLineStyle::Dotted => r#" stroke-dasharray="3 2.5""#,
+        DrawingLineStyle::DashDot => r#" stroke-dasharray="7 2.5 2 2.5""#,
+        DrawingLineStyle::DashDotDot => r#" stroke-dasharray="7 2.5 2 2 2 2.5""#,
+    };
+    let markup = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" fill="none"><line x1="0" y1="6" x2="{w}" y2="6" stroke="currentColor" stroke-width="2" stroke-linecap="butt"{dash_attr}/></svg>"#
+    );
+    svg(ImageSrc::svg_markup(&markup))
+        .w(px(w))
+        .h(px(h))
+        .flex_shrink_0()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +302,15 @@ mod tests {
             .child(icon_plus(18.0))
             .child(icon_chevron_left(18.0))
             .child(icon_chevron_down(18.0))
+            .child(icon_chevron_up(18.0))
+            .child(icon_check(18.0))
+            .child(icon_line_width_preview(1.0, 20.0))
+            .child(icon_line_width_preview(4.0, 36.0))
+            .child(icon_line_style_preview(DrawingLineStyle::Solid, 22.0))
+            .child(icon_line_style_preview(DrawingLineStyle::Dashed, 64.0))
+            .child(icon_line_style_preview(DrawingLineStyle::Dotted, 64.0))
+            .child(icon_line_style_preview(DrawingLineStyle::DashDot, 64.0))
+            .child(icon_line_style_preview(DrawingLineStyle::DashDotDot, 64.0))
     }
 
     #[test]

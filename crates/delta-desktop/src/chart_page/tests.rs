@@ -1793,13 +1793,14 @@ fn indicator_cache_follows_custom_config_and_panel_helpers() {
 fn drawing_hit_test_move_exact_position_and_toolbar_helpers() {
     use crate::chart_page::drawing_toolbar::{
         apply_exact_position, clamp_toolbar_pos, default_toolbar_pos, width_token,
-        ExactPositionForm, TOOLBAR_HEIGHT, TOOLBAR_WIDTH,
+        ExactPositionForm, DRAWING_COLOR_MATRIX, DRAWING_WIDTH_CHOICES, TOOLBAR_HEIGHT,
+        TOOLBAR_WIDTH,
     };
     use crate::chart_page::drawings::{
         format_utc_datetime_input, hit_test_drawings, move_drawing, parse_utc_datetime_input,
         DrawingHitPart, BODY_HIT_TOLERANCE_PX,
     };
-    use crate::chart_page::renderer::{hex_to_hsla, line_dash_pattern};
+    use crate::chart_page::renderer::{drawing_stroke_color, hex_to_hsla, line_dash_pattern};
     use delta_app::market_data::DrawingLineStyle;
 
     let tf = Timeframe::M15;
@@ -1977,11 +1978,108 @@ fn drawing_hit_test_move_exact_position_and_toolbar_helpers() {
     );
     assert_eq!(width_token(1.5), "1.5");
     assert_eq!(width_token(2.0), "2");
+    assert_eq!(DRAWING_WIDTH_CHOICES, [1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(DRAWING_COLOR_MATRIX.len(), 80);
+    assert_eq!(DRAWING_COLOR_MATRIX[0], "#FFFFFF");
+    assert_eq!(DRAWING_COLOR_MATRIX[10], "#DC2626");
+    assert_eq!(DRAWING_COLOR_MATRIX[16], "#3B82F6");
+    for hex in DRAWING_COLOR_MATRIX {
+        assert!(
+            crate::settings::normalize_hex_color(hex).is_some(),
+            "invalid matrix swatch {hex}"
+        );
+    }
     assert!(line_dash_pattern(DrawingLineStyle::Solid).is_empty());
-    assert_eq!(line_dash_pattern(DrawingLineStyle::Dashed).len(), 2);
+    assert_eq!(
+        line_dash_pattern(DrawingLineStyle::Dashed),
+        &[Points(7.0), Points(4.0)]
+    );
+    assert_eq!(
+        line_dash_pattern(DrawingLineStyle::Dotted),
+        &[Points(3.0), Points(3.0)]
+    );
+    assert_eq!(
+        line_dash_pattern(DrawingLineStyle::DashDot),
+        &[Points(7.0), Points(3.0), Points(2.0), Points(3.0)]
+    );
+    assert_eq!(
+        line_dash_pattern(DrawingLineStyle::DashDotDot),
+        &[
+            Points(7.0),
+            Points(3.0),
+            Points(2.0),
+            Points(2.0),
+            Points(2.0),
+            Points(3.0),
+        ]
+    );
     let fallback: Hsla = rgb(0x000000).into();
     assert_ne!(hex_to_hsla("#EF4444", fallback), fallback);
     assert_eq!(hex_to_hsla("nope", fallback), fallback);
+
+    // DrawingStyle opacity scales stroke alpha and legacy JSON without opacity_pct defaults to 100.
+    let legacy_style: DrawingStyle =
+        serde_json::from_str(r##"{"color":"#DC2626","line_width":2.0,"line_style":"dash_dot"}"##)
+            .unwrap();
+    assert_eq!(legacy_style.opacity_pct, 100);
+    assert!((drawing_stroke_color(&legacy_style).a - 1.0).abs() < 1e-6);
+
+    let translucent_style = DrawingStyle {
+        color: "#DC2626".into(),
+        line_width: 2.0,
+        line_style: DrawingLineStyle::DashDotDot,
+        opacity_pct: 40,
+        locked: false,
+        sync_all_timeframes: false,
+    };
+    assert!((drawing_stroke_color(&translucent_style).a - 0.4).abs() < 1e-6);
+
+    // Pure Painter renders HorizontalLine, TrendLine, and MeasureRange cleanly across all 5 styles & opacity.
+    let styled_drawings = vec![
+        ChartDrawing::HorizontalLine {
+            id: "hl-op".into(),
+            price: mid_price,
+            label: Some("40%".into()),
+            style: translucent_style.clone(),
+        },
+        ChartDrawing::TrendLine {
+            id: "tl-op".into(),
+            start_time_ms: candles[60].open_time_ms,
+            start_price: bounds.0 + (bounds.1 - bounds.0) * 0.2,
+            end_time_ms: candles[100].open_time_ms,
+            end_price: bounds.0 + (bounds.1 - bounds.0) * 0.8,
+            style: DrawingStyle {
+                line_style: DrawingLineStyle::DashDot,
+                opacity_pct: 60,
+                ..DrawingStyle::default()
+            },
+        },
+        ChartDrawing::MeasureRange {
+            id: "mr-op".into(),
+            start_time_ms: candles[70].open_time_ms,
+            start_price: bounds.0 + (bounds.1 - bounds.0) * 0.3,
+            end_time_ms: candles[95].open_time_ms,
+            end_price: bounds.0 + (bounds.1 - bounds.0) * 0.7,
+            style: translucent_style,
+        },
+    ];
+    let painted = build_kline_painter_with_overlays(
+        canvas,
+        &candles,
+        tf,
+        &vp,
+        None,
+        &ChartDisplayPrefs::default(),
+        &KlineRenderTheme::light(CandleColorScheme::GreenUpRedDown),
+        "BTC-USDT 现货",
+        &ChartOverlays {
+            drawings: &styled_drawings,
+            selected_drawing_id: Some("mr-op"),
+            ..ChartOverlays::default()
+        },
+    )
+    .finish();
+    assert!(painted.ops.len() > 200);
 }
 
 fn seed_btc(dir: &std::path::Path, tfs: &[(Timeframe, usize)]) -> MarketDataStore {
@@ -2233,27 +2331,84 @@ fn headless_drawing_selection_floating_toolbar_sync_exact_edit_and_single_delete
     );
     assert!(after.origin.x.0 >= canvas.origin.x.0 - 0.5);
 
-    // Color, width, and line style pickers persist the drawing style.
+    // Color (80-swatch matrix + opacity slider), visual width (1..=4px), and 5 line styles persist cleanly.
     app.press("id:drawing-float-color").expect("open color");
     app.wait_for("id:drawing-color-popover")
         .expect("color popover");
-    app.press("id:drawing-color-swatch-5").expect("pick red");
+    app.wait_for("id:drawing-color-swatch-0")
+        .expect("first grayscale swatch");
+    app.wait_for("id:drawing-color-swatch-79")
+        .expect("last dark shade swatch");
+    app.wait_for("id:drawing-opacity-slider")
+        .expect("opacity slider");
+    app.wait_for("id:drawing-opacity-value")
+        .expect("opacity value badge");
+    assert!(app.screen().shows("100%"));
+    app.press("id:drawing-color-swatch-10")
+        .expect("pick vivid red from row 1");
+    assert_eq!(
+        store.load_drawings(&key_15m).unwrap()[0].style().color,
+        "#DC2626"
+    );
+    app.press("id:drawing-color-swatch-79")
+        .expect("pick dark pink shade from row 7");
+    assert_eq!(
+        store.load_drawings(&key_15m).unwrap()[0].style().color,
+        "#831843"
+    );
+    clear_and_type(&mut app, "id:drawing-color-hex", "#ef4444");
     assert_eq!(
         store.load_drawings(&key_15m).unwrap()[0].style().color,
         "#EF4444"
     );
+    app.drag(
+        "label:透明度",
+        point(px(-80.0), px(0.0)),
+        DragOptions::default(),
+    )
+    .expect("drag opacity slider left");
+    let dragged_opacity = store.load_drawings(&key_15m).unwrap()[0]
+        .style()
+        .opacity_pct;
+    assert!(
+        (10..100).contains(&dragged_opacity),
+        "opacity should decrease within 10..100 after dragging left, got {dragged_opacity}"
+    );
+    assert!(app.screen().shows(&format!("{dragged_opacity}%")));
+
     app.press("id:drawing-float-width").expect("open width");
-    app.press("id:drawing-width-1.5").expect("pick 1.5px");
-    assert!((store.load_drawings(&key_15m).unwrap()[0].style().line_width - 1.5).abs() < 1e-6);
+    app.wait_for("id:drawing-width-popover")
+        .expect("width popover");
+    app.press("id:drawing-width-2").expect("pick 2px");
+    assert!((store.load_drawings(&key_15m).unwrap()[0].style().line_width - 2.0).abs() < 1e-6);
     app.press("id:drawing-float-width")
         .expect("open width again");
     app.press("id:drawing-width-3").expect("pick 3px");
     assert!((store.load_drawings(&key_15m).unwrap()[0].style().line_width - 3.0).abs() < 1e-6);
+
     app.press("id:drawing-float-style").expect("open style");
+    app.wait_for("id:drawing-style-popover")
+        .expect("style popover");
     app.press("id:drawing-style-dashed").expect("pick dashed");
     assert_eq!(
         store.load_drawings(&key_15m).unwrap()[0].style().line_style,
         delta_app::market_data::DrawingLineStyle::Dashed
+    );
+    app.press("id:drawing-float-style")
+        .expect("open style for dash_dot");
+    app.press("id:drawing-style-dash_dot")
+        .expect("pick dash_dot");
+    assert_eq!(
+        store.load_drawings(&key_15m).unwrap()[0].style().line_style,
+        delta_app::market_data::DrawingLineStyle::DashDot
+    );
+    app.press("id:drawing-float-style")
+        .expect("open style for dash_dot_dot");
+    app.press("id:drawing-style-dash_dot_dot")
+        .expect("pick dash_dot_dot");
+    assert_eq!(
+        store.load_drawings(&key_15m).unwrap()[0].style().line_style,
+        delta_app::market_data::DrawingLineStyle::DashDotDot
     );
 
     // Dragging the unlocked selected line moves it and persists on release.

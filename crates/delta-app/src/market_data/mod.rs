@@ -16,7 +16,8 @@ pub use types::{
     normalize_and_validate_symbol, validate_time_range, Candle, ChartDrawing, DatasetKey,
     DatasetSummary, DateRangePreset, DownloadProgress, DownloadState, DrawingLineStyle,
     DrawingStyle, ExchangeId, InstrumentInfo, KlineQuery, MarketDataError, MarketType, Timeframe,
-    DEFAULT_DRAWING_COLOR, DEFAULT_DRAWING_LINE_WIDTH,
+    DEFAULT_DRAWING_COLOR, DEFAULT_DRAWING_LINE_WIDTH, DEFAULT_DRAWING_OPACITY_PCT,
+    MAX_DRAWING_OPACITY_PCT, MIN_DRAWING_OPACITY_PCT,
 };
 
 #[cfg(test)]
@@ -1037,30 +1038,69 @@ mod tests {
             assert_eq!(d.style().color, DEFAULT_DRAWING_COLOR);
             assert_eq!(d.style().line_width, DEFAULT_DRAWING_LINE_WIDTH);
             assert_eq!(d.style().line_style, DrawingLineStyle::Solid);
+            assert_eq!(d.style().opacity_pct, DEFAULT_DRAWING_OPACITY_PCT);
+            assert!((d.style().opacity_alpha() - 1.0).abs() < 1e-6);
             assert!(!d.is_locked());
             assert!(!d.is_synced());
         }
 
+        // Legacy DrawingStyle JSON without `opacity_pct` defaults cleanly to 100.
+        let legacy_style: DrawingStyle = serde_json::from_str(
+            r##"{"color":"#EF4444","line_width":2.0,"line_style":"dashed","locked":true}"##,
+        )
+        .unwrap();
+        assert_eq!(legacy_style.color, "#EF4444");
+        assert_eq!(legacy_style.line_width, 2.0);
+        assert_eq!(legacy_style.line_style, DrawingLineStyle::Dashed);
+        assert_eq!(legacy_style.opacity_pct, 100);
+        assert!((legacy_style.opacity_alpha() - 1.0).abs() < 1e-6);
+        assert!(legacy_style.locked);
+        assert!(!legacy_style.sync_all_timeframes);
+
         let effective = store.load_effective_drawings(&key).unwrap();
         assert_eq!(effective, loaded);
 
-        // Verify DrawingLineStyle metadata and DrawingStyle validation bounds.
-        assert_eq!(DrawingLineStyle::ALL.len(), 3);
+        // Verify all 5 DrawingLineStyle variants, serde roundtrip, and DrawingStyle validation bounds.
+        assert_eq!(DrawingLineStyle::ALL.len(), 5);
         assert_eq!(DrawingLineStyle::Solid.as_str(), "solid");
         assert_eq!(DrawingLineStyle::Dashed.as_str(), "dashed");
         assert_eq!(DrawingLineStyle::Dotted.as_str(), "dotted");
+        assert_eq!(DrawingLineStyle::DashDot.as_str(), "dash_dot");
+        assert_eq!(DrawingLineStyle::DashDotDot.as_str(), "dash_dot_dot");
         assert_eq!(DrawingLineStyle::Solid.label(), "实线");
         assert_eq!(DrawingLineStyle::Dashed.label(), "虚线");
         assert_eq!(DrawingLineStyle::Dotted.label(), "点线");
+        assert_eq!(DrawingLineStyle::DashDot.label(), "点划线");
+        assert_eq!(DrawingLineStyle::DashDotDot.label(), "双点划线");
+        for style in DrawingLineStyle::ALL {
+            let encoded = serde_json::to_string(&style).unwrap();
+            assert_eq!(encoded, format!("\"{}\"", style.as_str()));
+            let decoded: DrawingLineStyle = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, style);
+        }
 
         let short_hex = DrawingStyle {
             color: "#f0a".into(),
             line_width: 0.5,
-            line_style: DrawingLineStyle::Dotted,
+            line_style: DrawingLineStyle::DashDotDot,
+            opacity_pct: 50,
             locked: true,
             sync_all_timeframes: true,
         };
         assert!(short_hex.validate().is_ok());
+        assert!((short_hex.opacity_alpha() - 0.5).abs() < 1e-6);
+        assert!(DrawingStyle {
+            opacity_pct: 10,
+            ..DrawingStyle::default()
+        }
+        .validate()
+        .is_ok());
+        assert!(DrawingStyle {
+            opacity_pct: 100,
+            ..DrawingStyle::default()
+        }
+        .validate()
+        .is_ok());
 
         for bad_style in [
             DrawingStyle {
@@ -1085,6 +1125,18 @@ mod tests {
             },
             DrawingStyle {
                 line_width: f32::NAN,
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                opacity_pct: 0,
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                opacity_pct: 9,
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                opacity_pct: 101,
                 ..DrawingStyle::default()
             },
         ] {
@@ -1133,6 +1185,7 @@ mod tests {
                 color: "#EF4444".into(),
                 line_width: 2.5,
                 line_style: DrawingLineStyle::Dashed,
+                opacity_pct: 80,
                 locked: true,
                 sync_all_timeframes: true,
             },

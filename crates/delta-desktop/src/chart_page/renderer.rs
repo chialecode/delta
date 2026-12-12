@@ -135,20 +135,31 @@ fn default_drawing_color() -> Hsla {
     rgb(0x3B82F6).into()
 }
 
-/// Stroke color of a drawing from its persisted style.
+/// Stroke color of a drawing from its persisted style, scaled by `opacity_pct`.
 pub fn drawing_stroke_color(style: &DrawingStyle) -> Hsla {
-    hex_to_hsla(&style.color, default_drawing_color())
+    hex_to_hsla(&style.color, default_drawing_color()).opacity(style.opacity_alpha())
 }
 
 /// Canvas dash pattern for a drawing line style.
 pub fn line_dash_pattern(style: DrawingLineStyle) -> &'static [Points] {
     const SOLID: [Points; 0] = [];
-    const DASHED: [Points; 2] = [Points(6.0), Points(4.0)];
-    const DOTTED: [Points; 2] = [Points(2.0), Points(3.0)];
+    const DASHED: [Points; 2] = [Points(7.0), Points(4.0)];
+    const DOTTED: [Points; 2] = [Points(3.0), Points(3.0)];
+    const DASH_DOT: [Points; 4] = [Points(7.0), Points(3.0), Points(2.0), Points(3.0)];
+    const DASH_DOT_DOT: [Points; 6] = [
+        Points(7.0),
+        Points(3.0),
+        Points(2.0),
+        Points(2.0),
+        Points(2.0),
+        Points(3.0),
+    ];
     match style {
         DrawingLineStyle::Solid => &SOLID,
         DrawingLineStyle::Dashed => &DASHED,
         DrawingLineStyle::Dotted => &DOTTED,
+        DrawingLineStyle::DashDot => &DASH_DOT,
+        DrawingLineStyle::DashDotDot => &DASH_DOT_DOT,
     }
 }
 
@@ -1332,8 +1343,9 @@ fn draw_measure_box(
     let bottom = start.1.max(end.1).max(top + 1.0);
     let mid_x = (left + right) * 0.5;
 
+    let opacity = if stroke.is_some() { edge.a } else { 1.0 };
     let mut p = p
-        .fill_color(edge.alpha(0.12))
+        .fill_color(edge.opacity(0.12))
         .fill_rect(left, top, right - left, bottom - top);
     p = stroke_with_style(p, edge, edge_w, dash, |p| {
         p.rect(bounds(
@@ -1347,7 +1359,7 @@ fn draw_measure_box(
     // Arrow head pointing from start price toward end price.
     let dir = if end.1 < start.1 { -1.0_f32 } else { 1.0_f32 };
     p = p
-        .fill_color(accent)
+        .fill_color(accent.opacity(opacity))
         .begin_path()
         .move_to(mid_x, end.1)
         .line_to(mid_x - 4.0, end.1 - dir * 6.0)
@@ -1370,7 +1382,7 @@ fn draw_measure_box(
     let min_top = layout.plot_top + 2.0;
     let max_top = (layout.plot_bottom() - pill_h - 2.0).max(min_top);
     let pill_y = preferred_y.clamp(min_top, max_top);
-    p.fill_color(accent)
+    p.fill_color(accent.opacity(opacity))
         .begin_path()
         .round_rect(
             bounds(point(px(pill_x), px(pill_y)), size(px(pill_w), px(pill_h))),

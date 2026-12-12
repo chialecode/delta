@@ -554,6 +554,9 @@ pub struct DatasetSummary {
 
 pub const DEFAULT_DRAWING_COLOR: &str = "#3B82F6";
 pub const DEFAULT_DRAWING_LINE_WIDTH: f32 = 1.5;
+pub const DEFAULT_DRAWING_OPACITY_PCT: u8 = 100;
+pub const MIN_DRAWING_OPACITY_PCT: u8 = 10;
+pub const MAX_DRAWING_OPACITY_PCT: u8 = 100;
 
 fn default_drawing_color() -> String {
     DEFAULT_DRAWING_COLOR.to_string()
@@ -561,6 +564,10 @@ fn default_drawing_color() -> String {
 
 fn default_drawing_line_width() -> f32 {
     DEFAULT_DRAWING_LINE_WIDTH
+}
+
+fn default_drawing_opacity() -> u8 {
+    DEFAULT_DRAWING_OPACITY_PCT
 }
 
 fn is_valid_hex_color(raw: &str) -> bool {
@@ -578,16 +585,26 @@ pub enum DrawingLineStyle {
     Solid,
     Dashed,
     Dotted,
+    DashDot,
+    DashDotDot,
 }
 
 impl DrawingLineStyle {
-    pub const ALL: [DrawingLineStyle; 3] = [Self::Solid, Self::Dashed, Self::Dotted];
+    pub const ALL: [DrawingLineStyle; 5] = [
+        Self::Solid,
+        Self::Dashed,
+        Self::Dotted,
+        Self::DashDot,
+        Self::DashDotDot,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Solid => "solid",
             Self::Dashed => "dashed",
             Self::Dotted => "dotted",
+            Self::DashDot => "dash_dot",
+            Self::DashDotDot => "dash_dot_dot",
         }
     }
 
@@ -596,6 +613,8 @@ impl DrawingLineStyle {
             Self::Solid => "实线",
             Self::Dashed => "虚线",
             Self::Dotted => "点线",
+            Self::DashDot => "点划线",
+            Self::DashDotDot => "双点划线",
         }
     }
 }
@@ -609,6 +628,8 @@ pub struct DrawingStyle {
     pub line_width: f32,
     #[serde(default)]
     pub line_style: DrawingLineStyle,
+    #[serde(default = "default_drawing_opacity")]
+    pub opacity_pct: u8,
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
@@ -621,6 +642,7 @@ impl Default for DrawingStyle {
             color: default_drawing_color(),
             line_width: default_drawing_line_width(),
             line_style: DrawingLineStyle::default(),
+            opacity_pct: default_drawing_opacity(),
             locked: false,
             sync_all_timeframes: false,
         }
@@ -628,6 +650,15 @@ impl Default for DrawingStyle {
 }
 
 impl DrawingStyle {
+    /// Normalized alpha factor in `0.10..=1.00` derived from `opacity_pct`.
+    pub fn opacity_alpha(&self) -> f32 {
+        (f32::from(
+            self.opacity_pct
+                .clamp(MIN_DRAWING_OPACITY_PCT, MAX_DRAWING_OPACITY_PCT),
+        ) / 100.0)
+            .clamp(0.1, 1.0)
+    }
+
     pub fn validate(&self) -> Result<(), MarketDataError> {
         if !is_valid_hex_color(&self.color) {
             return Err(MarketDataError::InvalidInput(format!(
@@ -639,6 +670,12 @@ impl DrawingStyle {
             return Err(MarketDataError::InvalidInput(format!(
                 "drawing line_width must be finite and within 0.5..=8.0: {}",
                 self.line_width
+            )));
+        }
+        if !(MIN_DRAWING_OPACITY_PCT..=MAX_DRAWING_OPACITY_PCT).contains(&self.opacity_pct) {
+            return Err(MarketDataError::InvalidInput(format!(
+                "drawing opacity_pct must be within {MIN_DRAWING_OPACITY_PCT}..={MAX_DRAWING_OPACITY_PCT}: {}",
+                self.opacity_pct
             )));
         }
         Ok(())

@@ -16,7 +16,10 @@ use nsh_longbridge::{
 use crate::chart_page::drawing_toolbar::{color_palette_picker, width_token};
 use crate::chart_page::header::apply_sub_indicator;
 use crate::chart_page::renderer::hex_to_hsla;
-use crate::icons::{icon_chevron_down, icon_chevron_left, icon_plus, icon_rotate_ccw, icon_trash};
+use crate::icons::{
+    icon_chevron_down, icon_chevron_left, icon_line_width_preview, icon_plus, icon_rotate_ccw,
+    icon_trash,
+};
 use crate::settings::{
     BollConfig, ChartIndicatorsConfig, EmaConfig, IndicatorLineStyle, MaConfig, MaLineConfig,
     MacdConfig, RsiConfig, SubIndicator, DEFAULT_INDICATOR_WIDTH_TENTHS, INDICATOR_COLOR_PALETTE,
@@ -611,6 +614,7 @@ fn style_row(
         id_base.clone(),
     );
     let width_for_label = width_of.clone();
+    let width_for_preview = width_of.clone();
     let mut row = view()
         .flex()
         .flex_row()
@@ -645,7 +649,19 @@ fn style_row(
                 .size(UiSize::Xs)
                 .accessibility_label("线宽")
                 .on_press(move |_: &LbPressEvent| set_width(cycle_width_tenths(width_of())))
-                .child(text(move || width_label(width_for_label())).text_xs()),
+                .child(
+                    view()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(dynamic(move || {
+                            let w_px = f32::from(width_for_preview()) / 10.0;
+                            icon_line_width_preview(w_px, 18.0).into_element()
+                        }))
+                        .child(text(move || width_label(width_for_label())).text_xs())
+                        .child(icon_chevron_down(10.0)),
+                ),
         );
     if let Some((delete_id, delete)) = on_delete {
         row = row.child(
