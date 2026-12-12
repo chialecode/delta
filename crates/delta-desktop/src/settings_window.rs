@@ -12,7 +12,7 @@ use nsh_longbridge::{
 };
 
 use crate::icons::{icon_monitor, icon_moon, icon_refresh, icon_sliders, icon_storage, icon_sun};
-use crate::settings::{ActivePage, CandleColorScheme, ShellLayoutConfig, ThemeMode};
+use crate::settings::{ActivePage, CandleColorScheme, ShellLayoutConfig, SubIndicator, ThemeMode};
 use crate::state::{format_bytes, format_count_with_commas, SettingsCategory, WorkspaceState};
 use crate::titlebar::render_settings_titlebar;
 use crate::tray::CloseAction;
@@ -427,9 +427,19 @@ fn render_chart_defaults_category(state: WorkspaceState, t: Theme) -> impl IntoE
                         "成交量副图",
                         "在主图下方显示与 K 线对齐的成交量柱状图",
                         "settings-win-chart-volume",
-                        move || state.chart_display.get().show_volume,
+                        move || {
+                            state.chart_display.get().effective_sub_indicator()
+                                == SubIndicator::Volume
+                        },
                         move |checked| {
-                            state.update_chart_display(|prefs| prefs.show_volume = checked);
+                            state.update_chart_display(|prefs| {
+                                prefs.show_volume = checked;
+                                if checked {
+                                    prefs.sub_indicator = SubIndicator::Volume;
+                                } else if prefs.sub_indicator == SubIndicator::Volume {
+                                    prefs.sub_indicator = SubIndicator::None;
+                                }
+                            });
                         },
                     ))
                     .child(separator().orientation(Axis::Horizontal))
@@ -457,6 +467,116 @@ fn render_chart_defaults_category(state: WorkspaceState, t: Theme) -> impl IntoE
                                 prefs.show_last_price_line = checked;
                             });
                         },
+                    ))
+                    .child(separator().orientation(Axis::Horizontal))
+                    .child(render_chart_switch_row(
+                        t,
+                        "左侧标的列表",
+                        "在图表页面左侧显示带最新价与涨跌幅的本地自选观察栏",
+                        "settings-win-chart-watchlist",
+                        move || state.chart_display.get().show_watchlist,
+                        move |checked| {
+                            state.update_chart_display(|prefs| {
+                                prefs.show_watchlist = checked;
+                            });
+                        },
+                    )),
+            ),
+        );
+
+    let overlays_card = card()
+        .w_full()
+        .py_4()
+        .gap(px(12.0))
+        .child(
+            card_header()
+                .px_4()
+                .child(card_title().child("主图叠加指标"))
+                .child(
+                    card_description()
+                        .child("控制主图叠加的移动平均线与布林带通道，图表画布实时联动刷新。"),
+                ),
+        )
+        .child(
+            card_content().px_4().child(
+                view()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(render_chart_switch_row(
+                        t,
+                        "MA 移动平均线",
+                        "在主图叠加 MA7 / MA25 / MA99 简单移动平均线",
+                        "settings-win-chart-ma",
+                        move || state.chart_display.get().show_ma,
+                        move |checked| {
+                            state.update_chart_display(|prefs| prefs.show_ma = checked);
+                        },
+                    ))
+                    .child(separator().orientation(Axis::Horizontal))
+                    .child(render_chart_switch_row(
+                        t,
+                        "EMA 指数均线",
+                        "在主图叠加 EMA12 / EMA26 指数平滑移动平均线",
+                        "settings-win-chart-ema",
+                        move || state.chart_display.get().show_ema,
+                        move |checked| {
+                            state.update_chart_display(|prefs| prefs.show_ema = checked);
+                        },
+                    ))
+                    .child(separator().orientation(Axis::Horizontal))
+                    .child(render_chart_switch_row(
+                        t,
+                        "BOLL 布林带",
+                        "在主图叠加 BOLL(20, 2) 上中下轨通道线",
+                        "settings-win-chart-boll",
+                        move || state.chart_display.get().show_boll,
+                        move |checked| {
+                            state.update_chart_display(|prefs| prefs.show_boll = checked);
+                        },
+                    )),
+            ),
+        );
+
+    let sub_indicator_card = card()
+        .w_full()
+        .py_4()
+        .gap(px(12.0))
+        .child(
+            card_header()
+                .px_4()
+                .child(card_title().child("副图指标"))
+                .child(card_description().child(
+                    "切换主图下方的副图分析面板，选择“成交量”或“隐藏”时自动与成交量开关保持同步。",
+                )),
+        )
+        .child(
+            card_content().px_4().child(
+                view()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(render_sub_indicator_choice(
+                        state,
+                        SubIndicator::Volume,
+                        "settings-win-sub-volume",
+                    ))
+                    .child(render_sub_indicator_choice(
+                        state,
+                        SubIndicator::Macd,
+                        "settings-win-sub-macd",
+                    ))
+                    .child(render_sub_indicator_choice(
+                        state,
+                        SubIndicator::Rsi,
+                        "settings-win-sub-rsi",
+                    ))
+                    .child(render_sub_indicator_choice(
+                        state,
+                        SubIndicator::None,
+                        "settings-win-sub-none",
                     )),
             ),
         );
@@ -468,6 +588,8 @@ fn render_chart_defaults_category(state: WorkspaceState, t: Theme) -> impl IntoE
         .flex_col()
         .gap(px(14.0))
         .child(layers_card)
+        .child(overlays_card)
+        .child(sub_indicator_card)
 }
 
 fn render_data_and_about_category(state: WorkspaceState, t: Theme) -> impl IntoElement {
@@ -671,6 +793,32 @@ fn render_candle_color_choice(
         .child(label)
 }
 
+fn render_sub_indicator_choice(
+    state: WorkspaceState,
+    indicator: SubIndicator,
+    test_id: &'static str,
+) -> impl IntoElement {
+    button()
+        .test_id(test_id)
+        .flex_1()
+        .size(Size::Sm)
+        .variant(move || {
+            if state.chart_display.get().effective_sub_indicator() == indicator {
+                ButtonVariant::Default
+            } else {
+                ButtonVariant::Outline
+            }
+        })
+        .selected(move || state.chart_display.get().effective_sub_indicator() == indicator)
+        .on_press(move |_: &PressEvent| {
+            state.update_chart_display(|prefs| {
+                prefs.sub_indicator = indicator;
+                prefs.show_volume = indicator == SubIndicator::Volume;
+            });
+        })
+        .child(indicator.label())
+}
+
 fn render_close_action_choice(
     state: WorkspaceState,
     action: CloseAction,
@@ -866,7 +1014,7 @@ mod tests {
         app.press("id:settings-win-close-quit")
             .expect("select Quit close action");
 
-        // 3. ChartDefaults: toggle chart switches.
+        // 3. ChartDefaults: toggle chart switches and indicator controls.
         app.press("id:settings-cat-chart")
             .expect("open ChartDefaults category");
         app.wait_for("id:settings-panel-chart")
@@ -879,6 +1027,16 @@ mod tests {
             .expect("toggle show_high_low_markers off");
         app.press("id:settings-win-chart-last-price")
             .expect("toggle show_last_price_line off");
+        app.press("id:settings-win-chart-watchlist")
+            .expect("toggle show_watchlist off");
+        app.press("id:settings-win-chart-ma")
+            .expect("toggle show_ma off");
+        app.press("id:settings-win-chart-ema")
+            .expect("toggle show_ema on");
+        app.press("id:settings-win-chart-boll")
+            .expect("toggle show_boll on");
+        app.press("id:settings-win-sub-macd")
+            .expect("select MACD sub-indicator");
 
         // 4. DataAndAbout: seed dataset on disk, refresh, and click goto-data.
         app.press("id:settings-cat-about")
@@ -939,6 +1097,15 @@ mod tests {
         assert!(!reloaded.chart_display.show_volume);
         assert!(!reloaded.chart_display.show_high_low_markers);
         assert!(!reloaded.chart_display.show_last_price_line);
+        assert!(!reloaded.chart_display.show_watchlist);
+        assert!(!reloaded.chart_display.show_ma);
+        assert!(reloaded.chart_display.show_ema);
+        assert!(reloaded.chart_display.show_boll);
+        assert_eq!(reloaded.chart_display.sub_indicator, SubIndicator::Macd);
+        assert_eq!(
+            reloaded.chart_display.effective_sub_indicator(),
+            SubIndicator::Macd
+        );
         assert_eq!(reloaded.active_page, ActivePage::Data);
         assert_eq!(
             reloaded.extra.get("custom_extra_key"),

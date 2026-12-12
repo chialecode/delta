@@ -180,6 +180,39 @@ where
     Ok(serde_json::from_value::<RightSidebarTool>(value).unwrap_or_default())
 }
 
+/// Sub-panel indicator displayed beneath the primary candlestick pane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, PropEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum SubIndicator {
+    #[default]
+    Volume,
+    Macd,
+    Rsi,
+    None,
+}
+
+impl SubIndicator {
+    pub const ALL: [SubIndicator; 4] = [Self::Volume, Self::Macd, Self::Rsi, Self::None];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Macd => "macd",
+            Self::Rsi => "rsi",
+            Self::None => "none",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Volume => "成交量",
+            Self::Macd => "MACD",
+            Self::Rsi => "RSI",
+            Self::None => "隐藏",
+        }
+    }
+}
+
 /// Persisted display preferences for the K-line candlestick chart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChartDisplayPrefs {
@@ -193,6 +226,16 @@ pub struct ChartDisplayPrefs {
     pub show_high_low_markers: bool,
     #[serde(default = "default_true")]
     pub show_last_price_line: bool,
+    #[serde(default = "default_true")]
+    pub show_watchlist: bool,
+    #[serde(default = "default_true")]
+    pub show_ma: bool,
+    #[serde(default)]
+    pub show_ema: bool,
+    #[serde(default)]
+    pub show_boll: bool,
+    #[serde(default)]
+    pub sub_indicator: SubIndicator,
 }
 
 impl Default for ChartDisplayPrefs {
@@ -203,6 +246,23 @@ impl Default for ChartDisplayPrefs {
             show_volume: true,
             show_high_low_markers: true,
             show_last_price_line: true,
+            show_watchlist: true,
+            show_ma: true,
+            show_ema: false,
+            show_boll: false,
+            sub_indicator: SubIndicator::Volume,
+        }
+    }
+}
+
+impl ChartDisplayPrefs {
+    /// Resolve the effective sub-pane indicator while remaining backward-compatible with legacy
+    /// configs that only persisted `show_volume: false`.
+    pub const fn effective_sub_indicator(&self) -> SubIndicator {
+        if matches!(self.sub_indicator, SubIndicator::Volume) && !self.show_volume {
+            SubIndicator::None
+        } else {
+            self.sub_indicator
         }
     }
 }
@@ -616,6 +676,74 @@ mod tests {
             RightSidebarTool::ChartOverview
         );
         assert_eq!(future_loaded.close_action, CloseAction::Quit);
+
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn chart_display_prefs_new_fields_default_on_legacy_json_and_roundtrip() {
+        let tmp = temp_dir("chart_prefs_compat");
+        let path = layout_config_path(&tmp);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": LAYOUT_SCHEMA_VERSION,
+                "chart_display": {
+                    "candle_colors": "green_up_red_down",
+                    "show_grid": true,
+                    "show_volume": false,
+                    "show_high_low_markers": true,
+                    "show_last_price_line": false
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let (loaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert!(!loaded.chart_display.show_volume);
+        assert!(loaded.chart_display.show_watchlist);
+        assert!(loaded.chart_display.show_ma);
+        assert!(!loaded.chart_display.show_ema);
+        assert!(!loaded.chart_display.show_boll);
+        assert_eq!(loaded.chart_display.sub_indicator, SubIndicator::Volume);
+        assert_eq!(
+            loaded.chart_display.effective_sub_indicator(),
+            SubIndicator::None
+        );
+
+        let updated = update_layout_config(&tmp, |cfg| {
+            cfg.chart_display.show_watchlist = false;
+            cfg.chart_display.show_ma = false;
+            cfg.chart_display.show_ema = true;
+            cfg.chart_display.show_boll = true;
+            cfg.chart_display.sub_indicator = SubIndicator::Macd;
+            cfg.chart_display.show_volume = false;
+        })
+        .unwrap();
+        assert_eq!(
+            updated.chart_display.effective_sub_indicator(),
+            SubIndicator::Macd
+        );
+
+        let (reloaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert!(!reloaded.chart_display.show_watchlist);
+        assert!(!reloaded.chart_display.show_ma);
+        assert!(reloaded.chart_display.show_ema);
+        assert!(reloaded.chart_display.show_boll);
+        assert_eq!(reloaded.chart_display.sub_indicator, SubIndicator::Macd);
+        assert_eq!(
+            reloaded.chart_display.effective_sub_indicator(),
+            SubIndicator::Macd
+        );
+        assert_eq!(SubIndicator::ALL.len(), 4);
+        assert_eq!(SubIndicator::Volume.as_str(), "volume");
+        assert_eq!(SubIndicator::Macd.label(), "MACD");
+        assert_eq!(SubIndicator::Rsi.label(), "RSI");
+        assert_eq!(SubIndicator::None.label(), "隐藏");
 
         fs::remove_dir_all(&tmp).unwrap();
     }

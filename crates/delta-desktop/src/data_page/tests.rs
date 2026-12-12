@@ -450,6 +450,9 @@ fn dataset_search_filter_and_storage_stats_aggregate_cleanly() {
         updated_at_ms: 1_738_281_700_000,
         file_size_bytes: 120_000,
         source_endpoint: "https://www.okx.com".into(),
+        latest_close: None,
+        prev_close: None,
+        change_pct: None,
     };
     let ds2 = DatasetSummary {
         key: DatasetKey::new(
@@ -465,6 +468,9 @@ fn dataset_search_filter_and_storage_stats_aggregate_cleanly() {
         updated_at_ms: 1_738_281_800_000,
         file_size_bytes: 40_000,
         source_endpoint: "https://www.okx.com".into(),
+        latest_close: None,
+        prev_close: None,
+        change_pct: None,
     };
 
     assert!(matches_dataset_search(&ds1, ""));

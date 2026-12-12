@@ -56,6 +56,8 @@ pub enum MarketDataError {
     Io(String),
     #[error("no candles available for {0}")]
     EmptyDataset(String),
+    #[error("{0}")]
+    InvalidInput(String),
 }
 
 impl MarketDataError {
@@ -74,6 +76,7 @@ impl MarketDataError {
             Self::Cancelled => "MARKET_DATA_CANCELLED",
             Self::Io(_) => "MARKET_DATA_IO",
             Self::EmptyDataset(_) => "MARKET_DATA_EMPTY",
+            Self::InvalidInput(_) => "MARKET_DATA_INVALID_INPUT",
         }
     }
 
@@ -88,7 +91,8 @@ impl MarketDataError {
             | Self::UnsafeLink(_)
             | Self::Parse(_)
             | Self::Io(_)
-            | Self::EmptyDataset(_) => false,
+            | Self::EmptyDataset(_)
+            | Self::InvalidInput(_) => false,
         }
     }
 
@@ -531,7 +535,7 @@ pub struct InstrumentInfo {
     pub quote_ccy: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatasetSummary {
     pub key: DatasetKey,
     pub candle_count: usize,
@@ -540,6 +544,95 @@ pub struct DatasetSummary {
     pub updated_at_ms: i64,
     pub file_size_bytes: u64,
     pub source_endpoint: String,
+    #[serde(default)]
+    pub latest_close: Option<f64>,
+    #[serde(default)]
+    pub prev_close: Option<f64>,
+    #[serde(default)]
+    pub change_pct: Option<f64>,
+}
+
+/// User-drawn technical annotations persisted per dataset in `<dataset_dir>/drawings.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChartDrawing {
+    HorizontalLine {
+        id: String,
+        price: f64,
+        #[serde(default)]
+        label: Option<String>,
+    },
+    TrendLine {
+        id: String,
+        start_time_ms: i64,
+        start_price: f64,
+        end_time_ms: i64,
+        end_price: f64,
+    },
+    MeasureRange {
+        id: String,
+        start_time_ms: i64,
+        start_price: f64,
+        end_time_ms: i64,
+        end_price: f64,
+    },
+}
+
+impl ChartDrawing {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::HorizontalLine { id, .. }
+            | Self::TrendLine { id, .. }
+            | Self::MeasureRange { id, .. } => id.as_str(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), MarketDataError> {
+        if self.id().trim().is_empty() {
+            return Err(MarketDataError::InvalidInput(
+                "drawing id must not be empty".into(),
+            ));
+        }
+        match self {
+            Self::HorizontalLine { price, .. } => {
+                if !price.is_finite() || *price <= 0.0 {
+                    return Err(MarketDataError::InvalidInput(
+                        "drawing price must be finite and positive".into(),
+                    ));
+                }
+            }
+            Self::TrendLine {
+                start_time_ms,
+                start_price,
+                end_time_ms,
+                end_price,
+                ..
+            }
+            | Self::MeasureRange {
+                start_time_ms,
+                start_price,
+                end_time_ms,
+                end_price,
+                ..
+            } => {
+                if *start_time_ms <= 0 || *end_time_ms <= 0 {
+                    return Err(MarketDataError::InvalidInput(
+                        "drawing timestamps must be positive UTC milliseconds".into(),
+                    ));
+                }
+                if !start_price.is_finite()
+                    || *start_price <= 0.0
+                    || !end_price.is_finite()
+                    || *end_price <= 0.0
+                {
+                    return Err(MarketDataError::InvalidInput(
+                        "drawing prices must be finite and positive".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -581,6 +674,29 @@ impl KlineQuery {
         })
     }
 
+    pub fn incremental_from(
+        summary: &DatasetSummary,
+        now_ms: i64,
+        base_url_override: Option<String>,
+    ) -> Result<Self, MarketDataError> {
+        let symbol = normalize_and_validate_symbol(&summary.key.symbol)?;
+        let step = summary.key.timeframe.millis();
+        let overlap = step.saturating_mul(2);
+        let start_ms = summary.last_open_time_ms.saturating_sub(overlap).max(0);
+        let end_ms = now_ms.max(start_ms.saturating_add(step));
+        validate_time_range(start_ms, end_ms)?;
+        Ok(Self {
+            exchange: summary.key.exchange,
+            market_type: summary.key.market_type,
+            symbol,
+            timeframe: summary.key.timeframe,
+            start_ms,
+            end_ms,
+            include_unconfirmed: false,
+            base_url_override,
+        })
+    }
+
     pub fn validate(&self) -> Result<DatasetKey, MarketDataError> {
         let key = DatasetKey::new(
             self.exchange,
@@ -599,7 +715,7 @@ impl KlineQuery {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DownloadState {
     Pending,

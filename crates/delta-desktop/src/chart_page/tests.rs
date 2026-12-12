@@ -423,6 +423,7 @@ fn pure_painter_renders_cleanly_across_themes_schemes_toggles_and_edge_cases() {
                 show_volume: true,
                 show_high_low_markers: true,
                 show_last_price_line: true,
+                ..ChartDisplayPrefs::default()
             };
             let drawing_no_hover = build_kline_painter(
                 sz,
@@ -468,6 +469,7 @@ fn pure_painter_renders_cleanly_across_themes_schemes_toggles_and_edge_cases() {
         show_volume: false,
         show_high_low_markers: false,
         show_last_price_line: false,
+        ..ChartDisplayPrefs::default()
     };
     let full_ops = build_kline_painter(
         sz,

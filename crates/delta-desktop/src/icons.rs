@@ -36,6 +36,20 @@ pub const ICON_CLOSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 
 pub const ICON_CHART_INFO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>"#;
 
+pub const ICON_CURSOR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>"#;
+
+pub const ICON_HLINE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" x2="9.5" y1="12" y2="12"/><line x1="14.5" x2="21" y1="12" y2="12"/><circle cx="12" cy="12" r="2.5"/></svg>"#;
+
+pub const ICON_TRENDLINE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><line x1="6.5" x2="17.5" y1="16.7" y2="7.3"/></svg>"#;
+
+pub const ICON_RULER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg>"#;
+
+pub const ICON_UNDO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>"#;
+
+pub const ICON_PANEL_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>"#;
+
+pub const ICON_INDICATOR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>"#;
+
 /// Render an inline SVG icon sized to `size_px x size_px`.
 pub fn svg_icon(markup: &'static str, size_px: f32) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup))
@@ -108,6 +122,34 @@ pub fn icon_chart_info(size_px: f32) -> impl IntoElement {
     svg_icon(ICON_CHART_INFO, size_px)
 }
 
+pub fn icon_cursor(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_CURSOR, size_px)
+}
+
+pub fn icon_hline(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_HLINE, size_px)
+}
+
+pub fn icon_trendline(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_TRENDLINE, size_px)
+}
+
+pub fn icon_ruler(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_RULER, size_px)
+}
+
+pub fn icon_undo(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_UNDO, size_px)
+}
+
+pub fn icon_panel_left(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_PANEL_LEFT, size_px)
+}
+
+pub fn icon_indicator(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_INDICATOR, size_px)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +180,13 @@ mod tests {
             .child(icon_trash(18.0))
             .child(icon_close(18.0))
             .child(icon_chart_info(18.0))
+            .child(icon_cursor(18.0))
+            .child(icon_hline(18.0))
+            .child(icon_trendline(18.0))
+            .child(icon_ruler(18.0))
+            .child(icon_undo(18.0))
+            .child(icon_panel_left(18.0))
+            .child(icon_indicator(18.0))
     }
 
     #[test]

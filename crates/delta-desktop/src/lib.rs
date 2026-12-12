@@ -21,8 +21,8 @@ pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::Mute
 pub use settings::{
     layout_config_path, load_or_default_layout, load_shell_state, save_layout_config,
     save_shell_state, shell_state_path, update_layout_config, ActivePage, CandleColorScheme,
-    ChartDisplayPrefs, RightSidebarTool, ShellLayoutConfig, ShellStateSnapshot, ThemeMode,
-    LAYOUT_SCHEMA_VERSION,
+    ChartDisplayPrefs, RightSidebarTool, ShellLayoutConfig, ShellStateSnapshot, SubIndicator,
+    ThemeMode, LAYOUT_SCHEMA_VERSION,
 };
 pub use settings_window::SettingsWindowRoot;
 pub use shell::{

@@ -8,28 +8,38 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::paths::{ensure_channel_data_isolation, BuildChannel};
 
 use super::types::{
-    normalize_and_validate_symbol, Candle, DatasetKey, DatasetSummary, ExchangeId, MarketDataError,
-    MarketType, Timeframe,
+    normalize_and_validate_symbol, Candle, ChartDrawing, DatasetKey, DatasetSummary, ExchangeId,
+    MarketDataError, MarketType, Timeframe,
 };
 
 pub const MARKET_DATA_DIR_NAME: &str = "market_data";
 pub const DATASET_CANDLES_FILE: &str = "candles.csv";
 pub const DATASET_META_FILE: &str = "meta.json";
 pub const DATASET_SCHEMA_VERSION: u32 = 1;
+pub const DATASET_DRAWINGS_FILE: &str = "drawings.json";
+pub const DRAWINGS_SCHEMA_VERSION: u32 = 1;
 
 const CSV_HEADER: &str = "open_time_ms,open,high,low,close,volume,quote_volume";
+const TAIL_BACKFILL_BYTES: u64 = 8 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredDatasetMeta {
     schema_version: u32,
     #[serde(flatten)]
     summary: DatasetSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredDrawings {
+    schema_version: u32,
+    #[serde(default)]
+    drawings: Vec<ChartDrawing>,
 }
 
 #[derive(Debug, Clone)]
@@ -96,7 +106,7 @@ impl MarketDataStore {
                         if !meta_path.exists() {
                             continue;
                         }
-                        if let Ok(summary) = read_meta_file(&meta_path) {
+                        if let Ok(summary) = Self::read_summary_from_meta(&meta_path) {
                             out.push(summary);
                         }
                     }
@@ -119,7 +129,27 @@ impl MarketDataStore {
         if !meta_path.exists() {
             return Ok(None);
         }
-        read_meta_file(&meta_path).map(Some)
+        Self::read_summary_from_meta(&meta_path).map(Some)
+    }
+
+    /// Read a `meta.json` summary, gracefully backfilling `latest_close`, `prev_close`, and
+    /// `change_pct` from the last two valid rows of sibling `candles.csv` (without mutating disk)
+    /// for legacy metadata files.
+    fn read_summary_from_meta(meta_path: &Path) -> Result<DatasetSummary, MarketDataError> {
+        let mut summary = read_meta_file(meta_path)?;
+        if summary.latest_close.is_none() {
+            if let Some(dir) = meta_path.parent() {
+                let csv_path = dir.join(DATASET_CANDLES_FILE);
+                if let Some((prev, last)) = read_last_two_candles(&csv_path) {
+                    let (latest_close, prev_close, change_pct) =
+                        compute_price_snapshot(prev.as_ref(), Some(&last));
+                    summary.latest_close = latest_close;
+                    summary.prev_close = prev_close;
+                    summary.change_pct = change_pct;
+                }
+            }
+        }
+        Ok(summary)
     }
 
     /// Load locally persisted candles for `key`, sorted ascending by `open_time_ms`.
@@ -202,6 +232,11 @@ impl MarketDataStore {
             .len();
         let first_open_time_ms = *merged.keys().next().expect("merged non-empty");
         let last_open_time_ms = *merged.keys().next_back().expect("merged non-empty");
+        let mut rev_vals = merged.values().rev();
+        let last_candle = rev_vals.next();
+        let prev_candle = rev_vals.next();
+        let (latest_close, prev_close, change_pct) =
+            compute_price_snapshot(prev_candle, last_candle);
 
         let summary = DatasetSummary {
             key: normalized_key,
@@ -211,6 +246,9 @@ impl MarketDataStore {
             updated_at_ms: Utc::now().timestamp_millis(),
             file_size_bytes,
             source_endpoint: source_endpoint.to_string(),
+            latest_close,
+            prev_close,
+            change_pct,
         };
         let stored = StoredDatasetMeta {
             schema_version: DATASET_SCHEMA_VERSION,
@@ -223,8 +261,68 @@ impl MarketDataStore {
         Ok(summary)
     }
 
-    /// Delete the local dataset for `key` (both `candles.csv` and `meta.json`), pruning empty
-    /// parent directories up to `<data_dir>/market_data/`. Returns `true` if anything was deleted.
+    /// Load locally persisted chart drawings from `<dataset_dir>/drawings.json`.
+    /// Returns an empty `Vec` if no drawings file exists yet.
+    pub fn load_drawings(&self, key: &DatasetKey) -> Result<Vec<ChartDrawing>, MarketDataError> {
+        let dir = self.dataset_dir(key)?;
+        ensure_no_link_chain(&self.data_dir, &dir)?;
+        let path = dir.join(DATASET_DRAWINGS_FILE);
+        ensure_not_link(&path)?;
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read(&path).map_err(|e| MarketDataError::Io(e.to_string()))?;
+        let stored: StoredDrawings = serde_json::from_slice(&raw)
+            .map_err(|e| MarketDataError::Parse(format!("corrupt drawings file: {e}")))?;
+        if stored.schema_version != DRAWINGS_SCHEMA_VERSION {
+            return Err(MarketDataError::Parse(format!(
+                "unsupported drawings schema version {}",
+                stored.schema_version
+            )));
+        }
+        for drawing in &stored.drawings {
+            drawing.validate()?;
+        }
+        Ok(stored.drawings)
+    }
+
+    /// Persist chart drawings for `key` atomically under `<dataset_dir>/drawings.json`.
+    /// Validates every drawing, enforces channel data isolation, and removes the file cleanly
+    /// when `drawings` is empty.
+    pub fn save_drawings(
+        &self,
+        key: &DatasetKey,
+        drawings: &[ChartDrawing],
+    ) -> Result<(), MarketDataError> {
+        let dir = self.dataset_dir(key)?;
+        self.ensure_write_allowed()?;
+        for drawing in drawings {
+            drawing.validate()?;
+        }
+        if drawings.is_empty() {
+            ensure_no_link_chain(&self.data_dir, &dir)?;
+            let path = dir.join(DATASET_DRAWINGS_FILE);
+            ensure_not_link(&path)?;
+            if path.exists() {
+                fs::remove_file(&path).map_err(|e| MarketDataError::Io(e.to_string()))?;
+            }
+            return Ok(());
+        }
+        ensure_dir_chain_no_links(&self.data_dir, &dir)?;
+        let path = dir.join(DATASET_DRAWINGS_FILE);
+        ensure_not_link(&path)?;
+        let stored = StoredDrawings {
+            schema_version: DRAWINGS_SCHEMA_VERSION,
+            drawings: drawings.to_vec(),
+        };
+        let bytes = serde_json::to_vec_pretty(&stored)
+            .map_err(|e| MarketDataError::Parse(e.to_string()))?;
+        write_file_atomic(&path, "drawings", |file| file.write_all(&bytes))
+    }
+
+    /// Delete the local dataset for `key` (`candles.csv`, `meta.json`, and `drawings.json`),
+    /// pruning empty parent directories up to `<data_dir>/market_data/`. Returns `true` if
+    /// anything was deleted.
     pub fn delete_dataset(&self, key: &DatasetKey) -> Result<bool, MarketDataError> {
         self.ensure_write_allowed()?;
         let dir = self.dataset_dir(key)?;
@@ -234,7 +332,11 @@ impl MarketDataStore {
         }
 
         let mut removed = false;
-        for name in [DATASET_META_FILE, DATASET_CANDLES_FILE] {
+        for name in [
+            DATASET_META_FILE,
+            DATASET_CANDLES_FILE,
+            DATASET_DRAWINGS_FILE,
+        ] {
             let path = dir.join(name);
             ensure_not_link(&path)?;
             if path.exists() {
@@ -380,6 +482,112 @@ fn read_meta_file(path: &Path) -> Result<DatasetSummary, MarketDataError> {
     Ok(meta.summary)
 }
 
+fn compute_price_snapshot(
+    prev: Option<&Candle>,
+    last: Option<&Candle>,
+) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let Some(last) = last else {
+        return (None, None, None);
+    };
+    let latest_close = last.close.is_finite().then_some(last.close);
+    let prev_close = prev.and_then(|p| p.close.is_finite().then_some(p.close));
+    let change_pct = match prev {
+        Some(prev) if prev.close > 0.0 && prev.close.is_finite() && last.close.is_finite() => {
+            Some((last.close - prev.close) / prev.close * 100.0)
+        }
+        None if last.open > 0.0 && last.open.is_finite() && last.close.is_finite() => {
+            Some((last.close - last.open) / last.open * 100.0)
+        }
+        _ => None,
+    };
+    (latest_close, prev_close, change_pct)
+}
+
+fn parse_candle_csv_row(trimmed: &str, line_num: usize) -> Result<Candle, MarketDataError> {
+    let mut cols = trimmed.split(',');
+    let mut next = |name: &str| {
+        cols.next().ok_or_else(|| {
+            MarketDataError::Parse(format!("missing CSV column {name} at line {line_num}"))
+        })
+    };
+    let open_time_ms: i64 = next("open_time_ms")?
+        .parse()
+        .map_err(|_| MarketDataError::Parse(format!("bad open_time_ms at line {line_num}")))?;
+    let parse_f = |raw: &str, name: &str| {
+        raw.parse::<f64>()
+            .map_err(|_| MarketDataError::Parse(format!("bad {name} at line {line_num}")))
+    };
+    let candle = Candle {
+        open_time_ms,
+        open: parse_f(next("open")?, "open")?,
+        high: parse_f(next("high")?, "high")?,
+        low: parse_f(next("low")?, "low")?,
+        close: parse_f(next("close")?, "close")?,
+        volume: parse_f(next("volume")?, "volume")?,
+        quote_volume: parse_f(next("quote_volume")?, "quote_volume")?,
+    };
+    candle.validate()?;
+    Ok(candle)
+}
+
+fn scan_last_two_candles_from<R: BufRead>(
+    mut reader: R,
+    skip_first_line: bool,
+) -> (Option<Candle>, Option<Candle>) {
+    let mut buf = Vec::new();
+    let mut skipped = !skip_first_line;
+    let mut prev: Option<Candle> = None;
+    let mut last: Option<Candle> = None;
+    let mut line_idx = 0usize;
+    loop {
+        buf.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        line_idx += 1;
+        if !skipped {
+            skipped = true;
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&buf) else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.starts_with("open_time_ms,") {
+            continue;
+        }
+        if let Ok(candle) = parse_candle_csv_row(trimmed, line_idx) {
+            prev = last;
+            last = Some(candle);
+        }
+    }
+    (prev, last)
+}
+
+fn read_last_two_candles(path: &Path) -> Option<(Option<Candle>, Candle)> {
+    ensure_not_link(path).ok()?;
+    if !path.exists() {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > TAIL_BACKFILL_BYTES {
+        let start = len.saturating_sub(TAIL_BACKFILL_BYTES);
+        if file.seek(SeekFrom::Start(start)).is_ok() {
+            let (prev, last) = scan_last_two_candles_from(BufReader::new(&file), true);
+            if let (Some(p), Some(l)) = (prev, last) {
+                return Some((Some(p), l));
+            }
+        }
+        let _ = file.seek(SeekFrom::Start(0));
+    }
+    let (prev, last) = scan_last_two_candles_from(BufReader::new(&file), false);
+    last.map(|l| (prev, l))
+}
+
 fn read_candles_csv(
     path: &Path,
     start_ms: Option<i64>,
@@ -397,13 +605,13 @@ fn read_candles_csv(
         if idx == 0 && trimmed.starts_with("open_time_ms,") {
             continue;
         }
-        let mut cols = trimmed.split(',');
-        let mut next = |name: &str| {
-            cols.next().ok_or_else(|| {
-                MarketDataError::Parse(format!("missing CSV column {name} at line {}", idx + 1))
-            })
-        };
-        let open_time_ms: i64 = next("open_time_ms")?
+        let first_col = trimmed.split(',').next().ok_or_else(|| {
+            MarketDataError::Parse(format!(
+                "missing CSV column open_time_ms at line {}",
+                idx + 1
+            ))
+        })?;
+        let open_time_ms: i64 = first_col
             .parse()
             .map_err(|_| MarketDataError::Parse(format!("bad open_time_ms at line {}", idx + 1)))?;
         if start_ms.is_some_and(|s| open_time_ms < s) {
@@ -412,21 +620,7 @@ fn read_candles_csv(
         if end_ms.is_some_and(|e| open_time_ms > e) {
             break;
         }
-        let parse_f = |raw: &str, name: &str| {
-            raw.parse::<f64>()
-                .map_err(|_| MarketDataError::Parse(format!("bad {name} at line {}", idx + 1)))
-        };
-        let candle = Candle {
-            open_time_ms,
-            open: parse_f(next("open")?, "open")?,
-            high: parse_f(next("high")?, "high")?,
-            low: parse_f(next("low")?, "low")?,
-            close: parse_f(next("close")?, "close")?,
-            volume: parse_f(next("volume")?, "volume")?,
-            quote_volume: parse_f(next("quote_volume")?, "quote_volume")?,
-        };
-        candle.validate()?;
-        candles.push(candle);
+        candles.push(parse_candle_csv_row(trimmed, idx + 1)?);
     }
     Ok(candles)
 }
