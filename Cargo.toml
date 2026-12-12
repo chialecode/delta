@@ -27,7 +27,7 @@ semver = "1.0.28"
 ed25519-dalek = "3.0"
 getrandom = { version = "0.4", features = ["std", "sys_rng"] }
 winresource = "0.1"
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
