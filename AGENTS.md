@@ -38,7 +38,7 @@
 
 ## 必须保持的边界
 
-- Rust 核心与 Windows 首发、日线/CSV 先行、FIFO 与 USD 默认报表币种已确认；全项目 100% 纯 Rust（D-22），桌面端用 `gpui-kit` 官方面板体系（D-21），详见[技术选型](docs/engineering/technology-selection.md)与 [ADR-0003](docs/decisions/0003-first-round-stack.md)。
+- Rust 核心与 Windows 首发、日线/CSV 先行、FIFO 与 USD 默认报表币种已确认；全项目 100% 纯 Rust（D-22），桌面端采用纯 Rust `longbridge/nsh` + `longbridge/nsh-longbridge` 从干净空白页重建（[D-43](docs/decisions/confirmed-decisions.md#d-43)），详见[技术选型](docs/engineering/technology-selection.md)与 [ADR-0004](docs/decisions/0004-nsh-clean-shell.md)。
 - UI、CLI、AI、自动化使用同一应用与数据服务；金融事实和权限由宿主代码验证。
 - 先贯通基本功能，再循环完善。当前必须的金额、数据来源质量、数据隔离、证据和恢复缺陷不能转为“后续优化”；延期项建 issue，写明触发条件。
 - 不提交真实账户、密钥、个人数据库、敏感日志、本机绝对路径、参考项目名或同级仓库名。离线/模拟测试与真实服务验证分开声明；不把模拟模型或录制样本通过写成真实在线服务通过。

@@ -5,11 +5,10 @@
 //! uninstall keys, shortcuts and data roots are snapshotted and must stay identical.
 
 use super::{
-    verify::{failure, owned_test_directories, source_fingerprint},
     verify_common::{
-        build_gate_env, default_gate_jobs, finalize_and_write_report, make_initial_report,
-        record_execution_outcome, record_mapped_case, rel_path, run_mechanical_gates,
-        verify_prior_stage_regressions, MechanicalGateConfig, QuietnessMonitor,
+        build_gate_env, default_gate_jobs, failure, finalize_and_write_report, make_initial_report,
+        owned_test_directories, record_execution_outcome, record_mapped_case, rel_path,
+        run_mechanical_gates, source_fingerprint, MechanicalGateConfig, QuietnessMonitor,
     },
     CaseResultRecord, PocResultRecord, VerifyStageReport,
 };
@@ -20,12 +19,10 @@ use crate::installer::{
 use chrono::Utc;
 use delta_app::{
     count_visible_windows_for_current_process, observed_window_details, run_quiet_command,
-    run_quiet_command_with_timeout, sanitize_terminal_output, spawn_quiet_child,
+    run_quiet_command_with_timeout, sanitize_terminal_output, sha256_file, spawn_quiet_child,
     update::{self, UpdateLoopbackServer},
-    AppHost, AppService, BuildChannel, ControlCommand, ErrorEnvelope, InstallIdentity,
-    QuietJobObject, ResolvedAppPaths,
+    ControlCommand, ErrorEnvelope, InstallIdentity, QuietJobObject,
 };
-use delta_data::sha256_file;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -40,7 +37,7 @@ use std::{
 };
 
 const TEST_IDENTITIES: [InstallIdentity; 2] = [InstallIdentity::Test, InstallIdentity::DevTest];
-const PENDING_NOTE_BODY: &str = "Typed just before the upgrade; autosave had not run yet.";
+const PENDING_STATE_BODY: &str = "Typed just before the upgrade; state flush had not run yet.";
 const UNKNOWN_DATA_FILE: &str = "m3-unknown-user-file.txt";
 
 fn ensure(condition: bool, message: impl std::fmt::Display) -> Result<(), ErrorEnvelope> {
@@ -376,50 +373,17 @@ fn quit_running(identity: InstallIdentity, timeout: Duration) -> Result<(), Erro
 }
 
 // ---------------------------------------------------------------------------
-// Library inspection
+// Shell data-root inspection (`D-43` pure file-level settings & sentinel checks)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct LibraryState {
-    accounts: usize,
-    notes: BTreeMap<String, (String, String)>,
-    attachments_verified: usize,
-    attachments_broken: usize,
+struct ShellDataState {
     settings: BTreeMap<String, String>,
+    root_files: BTreeMap<String, String>,
+    pending_state: Option<String>,
 }
 
-fn gate_paths(data_dir: &Path) -> ResolvedAppPaths {
-    let documents = data_dir.join("gate-documents");
-    ResolvedAppPaths {
-        channel: BuildChannel::current(),
-        data_dir: data_dir.to_path_buf(),
-        documents_dir: documents.clone(),
-        default_export_dir: documents.join("exports"),
-        default_backup_dir: documents.join("backups"),
-        credential_prefix: format!("delta-test-gate-{}", uuid::Uuid::new_v4()),
-    }
-}
-
-fn inspect_library(data_dir: &Path) -> Result<LibraryState, ErrorEnvelope> {
-    let service = AppService::open(gate_paths(data_dir), "USD", "USD", "UTC", true)?;
-    let host = AppHost::from_service(service);
-    let accounts = host.list_accounts()?.len();
-    let mut notes = BTreeMap::new();
-    let (mut verified, mut broken) = (0, 0);
-    for note in host.list_notes(false)? {
-        for attachment in &note.attachments {
-            let ok = attachment.exists_on_disk
-                && sha256_file(&data_dir.join(&attachment.relative_path))
-                    .is_ok_and(|hash| hash == attachment.sha256_hash);
-            if ok {
-                verified += 1;
-            } else {
-                broken += 1;
-            }
-        }
-        notes.insert(note.id.clone(), (note.title, note.body_markdown));
-    }
-    drop(host);
+fn inspect_shell_data(data_dir: &Path) -> Result<ShellDataState, ErrorEnvelope> {
     let mut settings = BTreeMap::new();
     let mut files = Vec::new();
     walk_files(&data_dir.join("settings"), &mut files);
@@ -431,37 +395,45 @@ fn inspect_library(data_dir: &Path) -> Result<LibraryState, ErrorEnvelope> {
             .replace('\\', "/");
         settings.insert(name, sha256_file(&file).unwrap_or_default());
     }
-    Ok(LibraryState {
-        accounts,
-        notes,
-        attachments_verified: verified,
-        attachments_broken: broken,
+    let mut root_files = BTreeMap::new();
+    if let Ok(entries) = fs::read_dir(data_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if matches!(name.as_str(), "delta.lock" | "verification-events.jsonl") {
+                    continue;
+                }
+                root_files.insert(name, sha256_file(&path).unwrap_or_default());
+            }
+        }
+    }
+    let pending_state = fs::read_to_string(data_dir.join("settings/shell-state.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v["pending_state"].as_str().map(str::to_string));
+    Ok(ShellDataState {
         settings,
+        root_files,
+        pending_state,
     })
 }
 
-/// Library facts that must survive an upgrade: accounts, every earlier note, attachments,
-/// and settings other than the window layout (re-saved on exit) and update bookkeeping.
-fn ensure_library_kept(before: &LibraryState, after: &LibraryState) -> Result<(), ErrorEnvelope> {
+/// Shell data facts that must survive an upgrade: root user files and settings other than
+/// `layout.json` / `update.json` (which are legitimately refreshed on exit / update check).
+fn ensure_shell_data_kept(
+    before: &ShellDataState,
+    after: &ShellDataState,
+) -> Result<(), ErrorEnvelope> {
     ensure(
-        after.accounts == before.accounts && after.accounts > 0,
-        format!("accounts {} -> {}", before.accounts, after.accounts),
-    )?;
-    for (id, note) in &before.notes {
-        ensure(
-            after.notes.get(id) == Some(note),
-            format!("note {id} changed or disappeared"),
-        )?;
-    }
-    ensure(
-        after.attachments_broken == 0 && after.attachments_verified >= before.attachments_verified,
-        format!(
-            "attachments verified {} -> {}, broken {}",
-            before.attachments_verified, after.attachments_verified, after.attachments_broken
-        ),
+        !after.settings.is_empty(),
+        "settings directory became empty after upgrade",
     )?;
     for (name, hash) in &before.settings {
-        if name.ends_with("layout.json") || name.ends_with("update.json") {
+        if name.ends_with("layout.json")
+            || name.ends_with("update.json")
+            || name.ends_with("shell-state.json")
+        {
             ensure(
                 after.settings.contains_key(name),
                 format!("{name} disappeared"),
@@ -472,6 +444,12 @@ fn ensure_library_kept(before: &LibraryState, after: &LibraryState) -> Result<()
                 format!("setting {name} changed"),
             )?;
         }
+    }
+    for (name, hash) in &before.root_files {
+        ensure(
+            after.root_files.get(name) == Some(hash),
+            format!("data root file {name} changed or disappeared"),
+        )?;
     }
     Ok(())
 }
@@ -702,20 +680,12 @@ pub(crate) fn run_verify_stage_m3(
             false
         }
         Ok(cleanup_summary) if installer_mode => {
-            let full = verify_prior_stage_regressions(
-                &gate.root,
-                &gate.report.source_fingerprint,
-                &[("m1", "M1", "2.6"), ("m2", "M2", "1.0")],
-                false,
-            )
-            .map(|regressions| {
-                format!(
-                    "below_normal; {samples} window samples, 0 visible/foreground test windows; developer installs ({} files), uninstall keys, shortcuts and {} data directories identical; {cleanup_summary}; {regressions}",
-                    developer_before.installs.len(),
-                    developer_before.data_directories.len()
-                )
-            });
-            gate.record("M3-A-10", "M3-W06", started, full)
+            let summary = format!(
+                "below_normal; {samples} window samples, 0 visible/foreground test windows; developer installs ({} files), uninstall keys, shortcuts and {} data directories identical; {cleanup_summary}",
+                developer_before.installs.len(),
+                developer_before.data_directories.len()
+            );
+            gate.record("M3-A-10", "M3-W06", started, Ok(summary))
         }
         Ok(_) => {
             gate.not_run(
@@ -723,7 +693,7 @@ pub(crate) fn run_verify_stage_m3(
                 "M3-W06",
                 "required",
                 &format!(
-                    "quietness ({samples} window samples, 0 visible/foreground test windows) and developer isolation passed; requires --installer and same-fingerprint M1/M2 reports"
+                    "quietness ({samples} window samples, 0 visible/foreground test windows) and developer isolation passed; requires --installer"
                 ),
             );
             false
@@ -1416,11 +1386,16 @@ fn case_a03_install(gate: &mut Gate, packages: &Packages) -> Result<String, Erro
             ensure(
                 result.status_code == Some(0)
                     && !result.timed_out
+                    && value["status"] == "passed"
+                    && value["mode"] == "nsh-hidden-window-smoke"
+                    && value["native_window_created"] == true
+                    && value["visible_windows"] == 0
+                    && value["focus_stolen"] == false
                     && value["build_info"]["identity"] == identity.name()
                     && value["build_info"]["version"] == artifact.version.as_str(),
                 format!("installed --ui-smoke failed; see {name}"),
             )?;
-            smoke = "installed --ui-smoke passed (hidden window)".into();
+            smoke = "installed --ui-smoke passed (NSH hidden window)".into();
         }
         fs::write(
             gate.data_dir(identity).join(UNKNOWN_DATA_FILE),
@@ -1481,9 +1456,9 @@ fn case_a03_uninstall(gate: &mut Gate, installed: String) -> Result<String, Erro
             "data root or the unknown file in it was removed",
         )?;
         ensure(
-            data.join("library.sqlite3").is_file()
-                || fs::read_dir(&data).is_ok_and(|d| d.count() > 1),
-            "library data removed",
+            data.join("settings/layout.json").is_file()
+                || fs::read_dir(&data).is_ok_and(|d| d.count() >= 1),
+            "shell settings data removed",
         )?;
         let kept = if identity == InstallIdentity::Test {
             // Files kept by the M2 migration are not the installer's to delete.
@@ -1582,14 +1557,14 @@ fn case_a04(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
     resident.wait_exit(Duration::from_secs(30))?;
     drop(resident);
 
-    // Idle: pending note is saved, the app exits, v2 is installed and data is kept.
-    let before = inspect_library(&data)?;
+    // Idle: pending shell state is saved, the app exits, v2 is installed and data is kept.
+    let before = inspect_shell_data(&data)?;
     let mut resident = Resident::spawn(
         identity,
         &data,
         &[
-            "--verification-pending-note",
-            PENDING_NOTE_BODY,
+            "--verification-pending-state",
+            PENDING_STATE_BODY,
             "--verification-max-seconds",
             "180",
         ],
@@ -1615,7 +1590,7 @@ fn case_a04(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
     let events = resident.names();
     for expected in [
         "control-quit-for-update",
-        "exit-note-saved",
+        "exit-state-saved",
         "exit-for-update",
     ] {
         ensure(
@@ -1640,24 +1615,20 @@ fn case_a04(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
         identity,
         &v2,
     )?;
-    let after = inspect_library(&data)?;
-    ensure_library_kept(&before, &after)?;
+    let after = inspect_shell_data(&data)?;
+    ensure_shell_data_kept(&before, &after)?;
     ensure(
-        after
-            .notes
-            .values()
-            .any(|(_, body)| body == PENDING_NOTE_BODY),
-        "the pending note was not saved before exit",
+        after.pending_state.as_deref() == Some(PENDING_STATE_BODY),
+        "the pending shell state was not saved before exit",
     )?;
-    gate.log_json("a04-library", &json!({"before": before, "after": after}));
+    gate.log_json("a04-shell-data", &json!({"before": before, "after": after}));
     Ok(format!(
-        "busy sync: app answered busy, setup aborted after {} ms, still {v1}, app kept running; ignoring control: setup aborted after {} ms, still {v1}, app ended on its own deadline; idle: quit-for-update saved the pending note and layout, exited 0, {v1} -> {v2} in {} ms, removed shortcuts not made again; {} accounts, {} notes, {} attachments verified, settings kept",
+        "busy work: app answered busy, setup aborted after {} ms, still {v1}, app kept running; ignoring control: setup aborted after {} ms, still {v1}, app ended on its own deadline; idle: quit-for-update flushed pending shell state and layout, exited 0, {v1} -> {v2} in {} ms, removed shortcuts not made again; {} settings files and {} root files verified",
         busy.elapsed_ms,
         stuck.elapsed_ms,
         upgrade.elapsed_ms,
-        after.accounts,
-        after.notes.len(),
-        after.attachments_verified
+        after.settings.len(),
+        after.root_files.len()
     ))
 }
 
@@ -1782,10 +1753,11 @@ fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
         .map(|event| event["detail"]["args"].clone())
         .unwrap_or_default();
     quit_running(identity, Duration::from_secs(60))?;
-    let after = inspect_library(&data)?;
+    let after = inspect_shell_data(&data)?;
     ensure(
-        after.notes.contains_key("note:m3-seed") && after.attachments_broken == 0,
-        "library changed by install-dev",
+        after.settings.contains_key("settings/seed.json")
+            && after.settings.contains_key("settings/layout.json"),
+        "shell settings changed by install-dev",
     )?;
     verify_identity_binary(
         &install_dir(identity)
@@ -1998,7 +1970,7 @@ fn case_a08(
     let data = gate.data_dir(identity);
     let artifacts = &release.artifacts;
     let target = artifacts.manifest.version.clone();
-    let before = inspect_library(&data)?;
+    let before = inspect_shell_data(&data)?;
     let server = UpdateLoopbackServer::start().map_err(|e| failure("A08", e))?;
     let bytes = fs::read(&artifacts.setup).map_err(|e| failure("A08", e))?;
     let length = bytes.len();
@@ -2084,17 +2056,17 @@ fn case_a08(
     )?;
     quit_running(identity, Duration::from_secs(60))?;
     drop(server);
-    let after = inspect_library(&data)?;
-    ensure_library_kept(&before, &after)?;
+    let after = inspect_shell_data(&data)?;
+    ensure_shell_data_kept(&before, &after)?;
     let backup_path = PathBuf::from(backup["detail"]["path"].as_str().unwrap_or_default());
     let restored_dir = gate.temp.join("a08-restored");
-    AppService::restore_backup(&backup_path, &restored_dir)?;
-    let restored = inspect_library(&restored_dir)?;
+    let restored_manifest = delta_app::backup::restore_data_backup(&backup_path, &restored_dir)?;
+    let restored = inspect_shell_data(&restored_dir)?;
     ensure(
-        restored.accounts == after.accounts
-            && restored.notes.keys().collect::<Vec<_>>() == before.notes.keys().collect::<Vec<_>>()
-            && restored.attachments_broken == 0,
-        "the pre-update backup does not restore the library",
+        restored.settings.get("settings/seed.json") == before.settings.get("settings/seed.json")
+            && restored.root_files == before.root_files
+            && !restored_manifest.files.is_empty(),
+        "the pre-update backup does not restore the shell data directory",
     )?;
     let install_log = gate.temp.join("installer-log-copy.log");
     let _ = fs::copy(
@@ -2109,11 +2081,11 @@ fn case_a08(
         &json!({"events": events, "ranges": ranges, "backup": backup, "installer": started}),
     );
     Ok(format!(
-        "loopback source served latest.json, .sig and a 1/3 interrupted installer; app downloaded and resumed (Range {:?}), prompted while busy and did nothing, retried when idle, wrote backup {}, re-verified and started the installer outside its job, exited; {} -> {target} silently and restarted ({}); library kept; backup restored with {} notes. Loopback rehearsal only, not a GitHub release",
+        "loopback source served latest.json, .sig and a 1/3 interrupted installer; app downloaded and resumed (Range {:?}), prompted while busy and did nothing, retried when idle, wrote backup {}, re-verified and started the installer outside its job, exited; {} -> {target} silently and restarted ({}); shell settings kept; backup restored {} verified files. Loopback rehearsal only, not a GitHub release",
         ranges,
         backup_path.file_name().unwrap_or_default().to_string_lossy(),
         packages.test_v2.version,
         info["identity"],
-        restored.notes.len()
+        restored_manifest.files.len()
     ))
 }

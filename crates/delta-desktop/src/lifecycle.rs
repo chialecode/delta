@@ -1,9 +1,9 @@
-//! Installed-app lifecycle (`S-29`, `S-31`): single instance, control pipe bridge, the
-//! save-then-exit sequence shared by `quit-for-update` and the in-app updater, and the
-//! update state shown in the toolbar and settings.
+//! Installed-app lifecycle (`S-29`, `S-31`, `D-43`): single-instance control pipe bridge,
+//! save-then-exit sequence shared by `quit-for-update` and the in-app updater, file-level
+//! pre-update backup, and background update check state.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex, OnceLock,
@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::lock_or_recover;
 
-/// A control request handed from the pipe thread to the GPUI foreground loop.
+/// A control request handed from the pipe thread to the foreground shell loop.
 pub(crate) type ControlEnvelope = (ControlCommand, mpsc::Sender<ControlReply>);
 
 #[derive(Debug, Clone)]
@@ -39,6 +39,7 @@ pub(crate) struct LifecycleOptions {
 static OPTIONS: OnceLock<LifecycleOptions> = OnceLock::new();
 static CONTROL_RECEIVER: Mutex<Option<mpsc::Receiver<ControlEnvelope>>> = Mutex::new(None);
 pub(crate) static APPLY_REQUESTED: AtomicBool = AtomicBool::new(false);
+#[allow(dead_code)]
 pub(crate) static APPLY_CONFIRMED_BUSY: AtomicBool = AtomicBool::new(false);
 /// Gate-only: simulate an app that never answers `quit-for-update` (`M3-A-04`).
 pub(crate) static IGNORE_CONTROL: AtomicBool = AtomicBool::new(false);
@@ -70,9 +71,12 @@ pub(crate) fn next_control_request() -> Option<ControlEnvelope> {
         .and_then(|receiver| receiver.try_recv().ok())
 }
 
-/// Pipe-thread handler: forward to the UI loop and wait for its answer. An app that cannot
-/// answer in time reports `busy`; it is never terminated.
-pub(crate) fn bridge_handler(sender: mpsc::Sender<ControlEnvelope>) -> delta_app::ControlHandler {
+/// Pipe-thread handler: forward to the UI loop, wake the NSH host channel immediately if present,
+/// and wait for its answer. An app that cannot answer in time reports `busy`; it is never killed.
+pub(crate) fn bridge_handler(
+    sender: mpsc::Sender<ControlEnvelope>,
+    wake: Option<nsh_engine::HostChannel>,
+) -> delta_app::ControlHandler {
     let sender = Mutex::new(sender);
     Arc::new(move |command| {
         let (reply_sender, reply_receiver) = mpsc::channel();
@@ -81,6 +85,16 @@ pub(crate) fn bridge_handler(sender: mpsc::Sender<ControlEnvelope>) -> delta_app
             .is_err()
         {
             return ControlReply::new(ControlStatus::Busy, "application is shutting down");
+        }
+        if let Some(wake) = &wake {
+            let kind = match command {
+                ControlCommand::Focus => "focus",
+                ControlCommand::QuitForUpdate => "quit-for-update",
+            };
+            let _ = wake.send(
+                "delta.wake",
+                serde_json::json!({"source": "control", "command": kind}),
+            );
         }
         reply_receiver
             .recv_timeout(Duration::from_secs(60))
@@ -106,6 +120,7 @@ pub(crate) fn emit_event(event: &str, detail: serde_json::Value) {
     .to_string();
     use std::io::Write as _;
     let _ = writeln!(std::io::stdout(), "{line}");
+    let _ = std::io::stdout().flush();
     if let Some(path) = &options.event_log {
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
@@ -169,8 +184,7 @@ fn bump_update_revision() {
     UPDATE_REVISION.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Monotonic counter bumped whenever [`update_state`] changes so the UI tick avoids allocating
-/// debug strings at 10 Hz (`UI-Q05`).
+#[allow(dead_code)]
 pub(crate) fn update_revision() -> u64 {
     UPDATE_REVISION.load(Ordering::SeqCst)
 }
@@ -179,7 +193,8 @@ pub fn update_state() -> Option<UpdateUiState> {
     lock_or_recover(&UPDATE).clone()
 }
 
-/// One-line Chinese status for the settings page.
+/// One-line Chinese status description for update state.
+#[allow(dead_code)]
 pub(crate) fn describe_update(state: &UpdateUiState) -> String {
     let status = match &state.status {
         UpdateStatus::Unavailable { reason } => format!("此构建不提供在线更新：{reason}"),
@@ -264,13 +279,14 @@ pub(crate) fn initialize_updates(data_dir: PathBuf, check_now: bool) {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn set_auto_check(data_dir: PathBuf, enabled: bool) {
     if let Some(state) = lock_or_recover(&UPDATE).as_mut() {
         state.auto_check = enabled;
     }
     bump_update_revision();
     // Persist off the UI thread (`UI-B11`); serialize writes and read the latest in-memory
-    // value under `PREFS_SAVE_LOCK` so rapid toggles cannot overwrite newer state out of order (`V-UI-01`).
+    // value under `PREFS_SAVE_LOCK` so rapid toggles cannot overwrite newer state out of order.
     std::thread::spawn(move || {
         delta_app::apply_process_quiet_guards();
         let _guard = lock_or_recover(&PREFS_SAVE_LOCK);
@@ -303,7 +319,7 @@ pub(crate) fn start_check(data_dir: PathBuf) {
     });
 }
 
-fn run_check(data_dir: &std::path::Path) {
+fn run_check(data_dir: &Path) {
     let fail = |error: delta_app::update::UpdateError| {
         set_status(UpdateStatus::Failed {
             code: error.code().into(),
@@ -358,12 +374,11 @@ fn run_check(data_dir: &std::path::Path) {
     }
 }
 
-/// Phases of the save-then-exit sequence. Every phase is re-evaluated on each UI tick.
+/// Phases of the save-then-exit sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExitPhase {
     CheckBusy,
-    SaveNote,
-    SaveLayout,
+    SaveSettings,
     Finish,
 }
 
@@ -378,7 +393,6 @@ pub(crate) struct PendingExit {
     pub reason: ExitReason,
     pub phase: ExitPhase,
     pub started: Instant,
-    pub dispatched: bool,
 }
 
 impl PendingExit {
@@ -387,7 +401,6 @@ impl PendingExit {
             reason,
             phase: ExitPhase::CheckBusy,
             started: Instant::now(),
-            dispatched: false,
         }
     }
 
@@ -400,14 +413,11 @@ impl PendingExit {
     }
 }
 
-/// Final step of an in-app update: consistent backup, re-verification, then the detached
-/// silent installer. Any failure leaves the installed version untouched.
-///
-/// `window_was_open` records whether the main window was visible before exiting so release
-/// updates return to the previous state (open window vs tray, `D-37`); verification residents
-/// keep their raw launch arguments untouched.
+/// Final step of an in-app update: verified file-level backup of `<data_dir>`, re-verification of
+/// the signed installer, then detached silent installer launch. Any failure leaves the installed
+/// version untouched.
 pub(crate) fn backup_and_launch_installer(
-    host: &delta_app::AppHost,
+    data_dir: &Path,
     window_was_open: bool,
 ) -> Result<(), delta_app::update::UpdateError> {
     use delta_app::update::UpdateError;
@@ -430,19 +440,59 @@ pub(crate) fn backup_and_launch_installer(
         offer.manifest.version,
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
     ));
-    let manifest = host
-        .create_backup(backup.clone())
+    let manifest = delta_app::backup::create_data_backup(data_dir, &backup)
         .map_err(|e| UpdateError::BackupFailed(e.message))?;
     emit_event(
         "update-backup",
-        serde_json::json!({"path": backup, "library_id": manifest.library_id}),
+        serde_json::json!({"path": backup, "file_count": manifest.files.len()}),
     );
     let log = installer.with_extension("install.log");
     let launch =
         delta_app::update::launch_installer(&policy, &offer, &installer, &log, &relaunch_args)?;
     emit_event(
         "update-installer-started",
-        serde_json::json!({"process_id": launch.process_id, "broke_away": launch.broke_away_from_job, "log": log}),
+        serde_json::json!({
+            "process_id": launch.process_id,
+            "broke_away": launch.broke_away_from_job,
+            "log": log
+        }),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_handler_returns_busy_immediately_when_receiver_is_dropped() {
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let handler = bridge_handler(tx, None);
+        let reply = handler(ControlCommand::QuitForUpdate);
+        assert_eq!(reply.status, ControlStatus::Busy);
+    }
+
+    #[test]
+    fn pending_exit_starts_in_check_busy_and_formats_update_description() {
+        let exit = PendingExit::new(ExitReason::UserQuit);
+        assert_eq!(exit.phase, ExitPhase::CheckBusy);
+        assert!(!exit.timed_out());
+
+        let state = UpdateUiState {
+            status: UpdateStatus::Ready {
+                version: "0.2.0".into(),
+            },
+            current_version: "0.1.0".into(),
+            source: "https://example.invalid/latest.json".into(),
+            auto_check: true,
+            last_check_at: None,
+            offer: None,
+            installer: None,
+        };
+        let desc = describe_update(&state);
+        assert!(desc.contains("0.1.0"));
+        assert!(desc.contains("0.2.0"));
+        assert!(desc.contains("安装前自动备份"));
+    }
 }

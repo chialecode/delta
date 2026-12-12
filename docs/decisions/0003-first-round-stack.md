@@ -1,6 +1,9 @@
 # ADR-0003：数据优先架构重排与 GPUI 官方 Dock 面板体系升级
 
-日期：2026-11-07；状态：accepted（D-20、D-21，替代原首轮 `gpui-kit 0.6.6` 桌面先行草案）；责任：Agent A。关联证据：[2026-11-07 栈与数据调研](../evidence/2026-11-07-stack-and-data-research.md)、[上游快照](../evidence/2026-11-07-upstream-snapshot.json)。
+> [!NOTE]
+> **已替代（Superseded）**：本文中的 GPUI（`gpui-kit`）桌面选型与前序业务实现已于 2026-12-08 由 [ADR-0004：基于纯 Rust NSH 重建干净桌面外壳](0004-nsh-clean-shell.md) 与 [D-43](confirmed-decisions.md#d-43) 替代；D-22（全项目 100% 纯 Rust 实现）持续有效。本文保留作历史架构决策参考。
+
+日期：2026-11-07；状态：superseded（由 [ADR-0004](0004-nsh-clean-shell.md) 替代；原 D-20、D-21 替代首轮 `gpui-kit 0.6.6` 桌面先行草案）；责任：Agent A。关联证据：[2026-11-07 栈与数据调研](../evidence/2026-11-07-stack-and-data-research.md)、[上游快照](../evidence/2026-11-07-upstream-snapshot.json)。
 
 ## 1. 背景与问题
 

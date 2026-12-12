@@ -17,18 +17,21 @@ test = false
 
 [dependencies]
 delta-app = { path = "../delta-app" }
-gpui-kit.workspace = true
-rust_decimal.workspace = true
+nsh-core = { version = "0.8", default-features = false, features = ["svg"] }
+nsh-base = { version = "0.8", default-features = false, features = ["plot"] }
+nsh-engine = { version = "0.8", default-features = false }
+nsh-longbridge = { git = "https://github.com/longbridge/nsh-longbridge", rev = "6a78f98b9c0a4512fb77a9c0b7924a712e85fdcd" }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+nsh-platform-windows = { version = "0.8", default-features = false, features = ["plot", "svg"] }
 windows-sys.workspace = true
 
 [dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }
+nsh-testing = { version = "0.8", default-features = false }
 
 [build-dependencies]
 winresource.workspace = true

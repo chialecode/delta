@@ -1,6 +1,9 @@
 # DELTA 产品需求文档
 
-版本 0.3 · 2026-11-07 · 保留原需求编号；按 [D-20](../decisions/confirmed-decisions.md) 将项目阶段重心调整为“M1 金融数据来源与本地自动化数据底座优先 → M2 完整资产复盘应用”。已确认和默认值见 [决定记录](../decisions/confirmed-decisions.md)，实际交付见 [逐需求追踪](../delivery/traceability.json)。
+> [!NOTE]
+> **D-43 重建基线（2026-12-08）**：项目已按 [D-43](../decisions/confirmed-decisions.md#d-43) 剥离前期 GPUI 与 M1/M2/M4/M5 业务实现，改由纯 Rust NSH 干净空白桌面外壳逐步重建。本文全部稳定需求编号（`FR-*` / `NFR-*`）与优先级保持不变，作为后续重建的长期目标正本；当前代码库实际实现状态以 [逐需求追踪](../delivery/traceability.json) 为准。
+
+版本 0.4 · 2026-12-08 · 保留全部原需求编号与优先级；已确认和默认值见 [决定记录](../decisions/confirmed-decisions.md)，实际交付见 [逐需求追踪](../delivery/traceability.json)。
 
 ## 1. 产品定位
 

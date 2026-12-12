@@ -9,12 +9,19 @@ use std::{
     time::Duration,
 };
 
-use delta_app::{run_quiet_command, run_quiet_command_with_timeout, ErrorEnvelope};
-use delta_data::sha256_file;
+use delta_app::{run_quiet_command, run_quiet_command_with_timeout, sha256_file, ErrorEnvelope};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::verify_m2::PerUserPackageReceipt;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerUserPackageReceipt {
+    pub channel: String,
+    pub install_dir: String,
+    pub zip_path: String,
+    pub zip_sha256: String,
+    pub files_installed: Vec<String>,
+    pub data_preserved_on_uninstall: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct PackageArtifact {
@@ -518,7 +525,7 @@ pub(crate) fn build_packages(
             "build requires the DELTA workspace",
         ));
     }
-    let source_fingerprint = crate::verify::source_fingerprint(&root)?;
+    let source_fingerprint = crate::verify_common::source_fingerprint(&root)?;
     fs::create_dir_all(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
     let output = fs::canonicalize(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
     let licenses = collect_workspace_licenses(&root, &output, true)?;
@@ -625,7 +632,7 @@ pub(crate) fn build_packages(
             zip_sha256,
         });
     }
-    if crate::verify::source_fingerprint(&root)? != source_fingerprint {
+    if crate::verify_common::source_fingerprint(&root)? != source_fingerprint {
         return Err(failure(
             "PACKAGE_SOURCE_CHANGED",
             "source changed during packaging; artifacts are not accepted",

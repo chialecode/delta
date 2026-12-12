@@ -1,5 +1,8 @@
 # Rust 模型客户端设计
 
+> [!NOTE]
+> **D-43 重建基线**：本文保留为后续业务重建的目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块（见 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md)）。
+
 版本 0.3 · 2026-11-08 · 依据 D-08 与 [ADR-0002](../decisions/0002-ai-integration.md)。M2 已建立 `delta-model` 与 `delta-app::ai`，回环验证与真实服务结论分别见 [阶段报告](../evidence/2026-11-09-m2-stage-report.md)。
 
 ## 1. 范围与参考方式
