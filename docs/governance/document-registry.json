@@ -8,8 +8,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "问题与结果",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～09、D-18、D-20；PR 检查与远端授权说明；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-01～09、D-18、D-20；PR 检查与远端授权说明；2026-11-24 D-38 流程统一；2026-12-06 去除 PR 任务复选框改用普通验证列表"
     },
     {
       "path": "AGENTS.md",
@@ -17,8 +17,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA：Agent 与开发者工作入口",
-      "reviewed": "2026-11-24",
-      "basis": "D-38（2026-11-24 流程统一）；vendor-neutral 工作入口"
+      "reviewed": "2026-11-27",
+      "basis": "D-38、D-40；vendor-neutral 工作入口与审核前本机开发版安装规则"
     },
     {
       "path": "CLAUDE.md",
@@ -35,8 +35,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 开发与贡献",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；从文档治理基线重建后的 M1 开发闭环与门禁说明；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-01～20、D-38、D-42；M1 开发闭环与 issue 驱动流程，项目许可迁移至 MIT"
     },
     {
       "path": "LESSONS.md",
@@ -62,8 +62,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA",
-      "reviewed": "2026-11-24",
-      "basis": "M2 v1.0 B ready-for-review: final M2/M1 gates, real workflows, static-CRT packages and explicit product/manual limits；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "M2 v1.0 B ready-for-review；2026-11-24 D-38 流程统一；2026-11-27 D-40 快捷方式口径；2026-11-29 D-41 移除历史 v0.1.1 发布表述；2026-12-06 D-42 许可迁移至 MIT"
     },
     {
       "path": "REVIEW.md",
@@ -134,8 +134,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "已确认决定与设计默认值",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～D-23 用户确认决定及 A-01～A-07 可逆设计默认值；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-01～D-42 用户确认决定及 A-01～A-08 可逆设计默认值；2026-11-29 D-41 移除历史 v0.1.1 发布并改为每周 Release Build Check；2026-12-06 D-42 项目许可从 Apache-2.0 迁移至 MIT"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -143,8 +143,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "上游事项台账（开源风险与适配缺口），以及原后续循环与用户事项的去向",
-      "reviewed": "2026-11-24",
-      "basis": "D-38：后续循环与用户事项转为 issue"
+      "reviewed": "2026-11-29",
+      "basis": "D-38：后续循环与用户事项转为 issue；2026-11-29 D-41 更新 LOOP-04 去向"
     },
     {
       "path": "docs/evidence/2026-11-15-m5-stage-report.md",
@@ -287,8 +287,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "数据、凭据与恢复规则",
-      "reviewed": "2026-11-24",
-      "basis": "M2 B review F-03/04/06/07: library credentials, deletion recovery, package ownership, static CRT and bounded PE inspection, metadata-only logging；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "M2 B review F-03/04/06/07: library credentials, deletion recovery, package ownership, static CRT and bounded PE inspection, metadata-only logging；D-38、D-39、D-40、D-41；2026-12-06 同步 Release Build Check plan 只读 actions: read 权限"
     },
     {
       "path": "docs/dev-rules/development-workflow.md",
@@ -296,8 +296,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "issue 驱动的开发流程：需求队列、什么时候找用户、每次改动的流程与高风险清单、开发版自动安装、教训循环与每周维护",
-      "reviewed": "2026-11-24",
-      "basis": "D-38（2026-11-24 流程统一）；D-25、D-36、D-37"
+      "reviewed": "2026-12-06",
+      "basis": "D-38、D-40；D-25、D-36、D-37；2026-12-06 统一 PR 正文验证记录不使用 - [ ] 复选框"
     },
     {
       "path": "docs/dev-rules/git-workflow.md",
@@ -305,8 +305,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "分支与提交、DCO、远端授权、main 保护与仓库设置镜像",
-      "reviewed": "2026-11-24",
-      "basis": "D-27、D-38（2026-11-24 流程统一）"
+      "reviewed": "2026-12-06",
+      "basis": "D-27、D-38、D-40、D-41；2026-12-06 同步 pre-push --base origin/main、ci.yml 步骤级范围与滚动缓存、release.yml Option A"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -314,8 +314,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "本地参考、未跟踪文件、公开边界与阶段整理",
-      "reviewed": "2026-11-24",
-      "basis": "D-10、D-18、D-20；DELTA_REFERENCE_DIR 发现、仓库外 reference 索引、忽略目录与四分类阶段清理；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "D-10、D-18、D-20；DELTA_REFERENCE_DIR 发现、仓库外 reference 索引、忽略目录与四分类阶段清理；2026-11-24 D-38 流程统一；2026-12-06 同步 clean_artifacts 过期 Cargo deps 清理与 --bin delta-cli 特性统一约定"
     },
     {
       "path": "docs/dev-rules/quality-gates.md",
@@ -323,8 +323,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "验证与交付门禁",
-      "reviewed": "2026-11-24",
-      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一；2026-12-06 同步 quick_gate --base/dev-feature 收口与 CI/Release 分层"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
@@ -332,8 +332,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "仓库地图",
-      "reviewed": "2026-11-24",
-      "basis": "M4 v1.0: sim/sim_report, m4_schema, training, training_ui, training_cmd and verify_m4 module ownership; Packager.toml removed；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-06",
+      "basis": "M4 v1.0；D-38 流程统一；D-41 同步发布状态与 release.py 说明；D-42 同步 D-01～D-42 与 THIRD-PARTY-NOTICES.txt 说明"
     },
     {
       "path": "docs/engineering/delivery-plan.md",
@@ -341,8 +341,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 实施路线与验收计划",
-      "reviewed": "2026-11-24",
-      "basis": "D-33 inserts M5 training workbench; strategy research M6, extension M7; AC-31..AC-33；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-11-29",
+      "basis": "D-33 inserts M5 training workbench; strategy research M6, extension M7; AC-31..AC-33；2026-11-24 D-38 流程统一；2026-11-29 D-41 移除历史 v0.1.1 发布表述"
     },
     {
       "path": "docs/engineering/technology-selection.md",
@@ -476,8 +476,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M1 测试夹具来源、合成边界与许可证说明",
-      "reviewed": "2026-11-08",
-      "basis": "M1 v2.6 Agent B 复查：实际子集、schema 3、m1-ledger-3 与来源/验证边界；见阶段报告 F-01～F-13"
+      "reviewed": "2026-12-06",
+      "basis": "M1 v2.6 Agent B 复查；2026-12-06 D-42 随目录保留 exchange_calendars 上游 Apache-2.0 原文 LICENSE-exchange_calendars"
     },
     {
       "path": "docs/evidence/2026-11-08-ccxt-rust-poc.md",

@@ -12,13 +12,13 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "Apache-2.0"
+license = "MIT"
 authors = ["DELTA Contributors"]
 
 [workspace.dependencies]
 rust_decimal = { version = "1.43.0", features = ["serde", "serde-with-str", "maths"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["raw_value"] }
+serde = { version = "1.0", features = ["derive", "alloc", "rc"] }
+serde_json = { version = "1.0", features = ["raw_value", "alloc", "preserve_order"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
 uuid = { version = "1.11", features = ["v4", "v5", "serde"] }
@@ -26,21 +26,22 @@ sha2 = "0.11"
 hex = "0.4"
 csv = "1.4.0"
 quick-xml = { version = "0.42", features = ["serialize"] }
-rusqlite = { version = "0.41.1", features = ["bundled", "backup"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls", "gzip", "stream"] }
 eventsource-stream = "0.2.3"
-futures-util = "0.3.34"
+futures-util = { version = "0.3.34", features = ["channel", "io", "sink"] }
 bytes = "1.12.1"
 gpui-kit = "=0.9.0"
-zip = { version = "=9.4.2", default-features = false, features = ["deflate"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 thiserror = "2.0"
 semver = "1.0.28"
 ed25519-dalek = "3.0"
-getrandom = "0.4"
+getrandom = { version = "0.4", features = ["std", "sys_rng"] }
 winresource = "0.1"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
@@ -57,6 +58,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -13,6 +13,6 @@ AI Agent 与程序员遵循同一套规则：开工前先读 [AGENTS](AGENTS.md)
 
 ## 许可、讨论与安全
 
-本仓自有源码和文档采用 [Apache-2.0](LICENSE)（[D-24](docs/decisions/confirmed-decisions.md)），不另签贡献协议，每次提交通过 `git commit -s` 附带 DCO（`Signed-off-by`）声明；第三方依赖保留各自的许可和通知。依赖许可和数据授权分别盘点，安全问题按 [SECURITY](SECURITY.md) 私密报告。
+本仓自有源码和文档采用 [MIT](LICENSE)（[D-42](docs/decisions/confirmed-decisions.md#d-42)），不另签贡献协议，每次提交通过 `git commit -s` 附带 DCO（`Signed-off-by`）声明；第三方依赖保留各自的许可和通知（见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)）。依赖许可和数据授权分别盘点，安全问题按 [SECURITY](SECURITY.md) 私密报告。
 
 Issues 与 Pull Request 只允许协作者创建；外部反馈、问题交流与功能建议请用 [Discussions](https://github.com/chialecode/delta/discussions)。

@@ -6,7 +6,7 @@
 
 | 文件 | 覆盖区间 | 来源说明 |
 | --- | --- | --- |
-| `xnys_1990_2023.csv` | `1990-01-02` ～ `2023-01-13` | 来源：[exchange_calendars 的 tests/resources/xnys.csv](https://github.com/gerrymanoim/exchange_calendars/blob/master/tests/resources/xnys.csv)，8,324 个交易日含开收盘 UTC 时间戳。保留上游 [Apache-2.0 许可](https://github.com/gerrymanoim/exchange_calendars/blob/master/LICENSE)；使用其数据文件，不引入 Python 运行期。 |
+| `xnys_1990_2023.csv` | `1990-01-02` ～ `2023-01-13` | 来源：[exchange_calendars 的 tests/resources/xnys.csv](https://github.com/gerrymanoim/exchange_calendars/blob/master/tests/resources/xnys.csv)，8,324 个交易日含开收盘 UTC 时间戳，未修改。随目录保留上游 [Apache-2.0 许可原文](calendar/LICENSE-exchange_calendars)（[上游 LICENSE](https://github.com/gerrymanoim/exchange_calendars/blob/master/LICENSE)，Copyright 2018 Quantopian, Inc.）；使用其数据文件，不引入 Python 运行期。 |
 | `xnys_2023_2027.csv` | `2023-01-03` ～ `2027-12-31` | 按 [NYSE 官方假日与交易时间](https://www.nyse.com/markets/hours-calendars) 规则生成的对照表，含 2025-01-09 国家哀悼日。属于规则生成数据，不是交易所逐日原始导出；与实现逐日比较，不能把这一部分称为独立线上录制。 |
 
 两份文件用于 S-06 / POC-D02 的开闭市、UTC 开收盘、半日市与 DST 对照；重叠区間必须一致。`XNAS` 同范围在当前实现中采用已声明相同的美股规则，并对照同一基准，未引入独立 NASDAQ 历史逐日档案。文件内容和内置特殊表由门禁源码指纹绑定。

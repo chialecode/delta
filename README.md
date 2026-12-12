@@ -1,5 +1,7 @@
 # DELTA
 
+[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
+
 **以本地自动化金融数据底座与个人资产账本为基础、以投资决策复盘为核心的桌面工作台。**
 
 DELTA = **Delta + Evaluation + Ledger + Training + Analyzer**。
@@ -12,7 +14,7 @@ DELTA = **Delta + Evaluation + Ledger + Training + Analyzer**。
 
 - **M1（已完成，PR #1 合并）**：已建立 `delta-core`、`delta-data`、`delta-app`、`delta-cli`。提供欧易 OKX / 币安公共现货日线与归档、Yahoo / 东方财富美股日线核验、Frankfurter 法币及 Coinbase / Bitstamp / Kraken 稳定币汇率、`XNYS` / `XNAS` / `CRYPTO_24_7` 日历；账本支持富途、OKX、币安、IBKR Flex 与通用模板、资金流水、FIFO、事件 FX 固定、不可变数据版本、报告、导出和备份恢复。实际验证与未完成边界见 [M1 阶段报告](docs/evidence/2026-11-08-m1-stage-report.md)。
 - **M2（已完成，PR #2 合并）**：按 [D-21](docs/decisions/confirmed-decisions.md) 与 [ADR-0003](docs/decisions/0003-first-round-stack.md)，在 M1 数据底座之上新增 `delta-model` 与 `delta-desktop`（二进制 `delta`），采用最新 **GPUI Kit（`=0.9.0`）官方 `DockArea` + `DockSkin` + `Panel` + `DataTable` 面板体系**及自建 `MetricCard`、`KlineViewport` / `KlineChartView`、`StatusBanner` 构建六页工作台，包含实际输入/后台操作、范围与期间隔离、`schema 4` 笔记/附件/FTS5 搜索、期间损益分解与现金换汇（`m2-ledger-1`）、双协议只读 AI 复盘和真实两通道静态 CRT 包。M2 全门禁与 M1 回归通过；实际证据和未测范围见阶段报告，产品验收未完成。
-- **M3（已完成，PR #3 合并；首个正式版 v0.1.1 已发布）**：按 [D-31](docs/decisions/confirmed-decisions.md) 补齐 Windows 安装体验：正式版 `delta` 与开发版 `delta-dev` 的按用户安装程序（无需管理员、开始菜单、“应用和功能”卸载、可并存、升级与卸载保留数据；M3 时为 Inno Setup，2026-11-25 起为 NSIS 3.13，见 [D-39](docs/decisions/confirmed-decisions.md#d-39)）、应用图标与版本资源、单实例与本通道控制管道、开发版 `install-dev` 本机更新，以及正式版基于 GitHub Releases 与 Ed25519 签名的自动更新（检查、断点续传、验签、拒绝降级、更新前一致性备份、静默安装后重启）。门禁只真实安装测试身份 `delta-test` / `delta-dev-test`，在线更新以 `127.0.0.1` 回环源演练；首个正式版 [v0.1.1](https://github.com/chialecode/delta/releases/tag/v0.1.1) 已于 2026-11-12 发布，发布资产用内置公钥验证通过。安装包未做 Authenticode 代码签名，见下文“安装”。
+- **M3（已完成，PR #3 合并）**：按 [D-31](docs/decisions/confirmed-decisions.md) 补齐 Windows 安装体验：正式版 `delta` 与开发版 `delta-dev` 的按用户安装程序（无需管理员、开始菜单、“应用和功能”卸载、可并存、升级与卸载保留数据；M3 时为 Inno Setup，2026-11-25 起为 NSIS 3.13，见 [D-39](docs/decisions/confirmed-decisions.md#d-39)）、应用图标与版本资源、单实例与本通道控制管道、开发版 `install-dev` 本机更新，以及正式版基于 GitHub Releases 与 Ed25519 签名的自动更新（检查、断点续传、验签、拒绝降级、更新前一致性备份、静默安装后重启）。门禁只真实安装测试身份 `delta-test` / `delta-dev-test`，在线更新以 `127.0.0.1` 回环源演练；早期 `v0.1.1` GitHub Release 与标签已按 [D-41](docs/decisions/confirmed-decisions.md#d-41) 移除，当前无公开正式版发布（每周 `Release Build Check` 工作流只做构建、签名校验与 7 天产物留存）。安装包未做 Authenticode 代码签名，见下文“安装”。
 - **M4（已完成，PR #6 合并）**：K 线训练——随机历史片段与隐藏名称/日期、只经回放时钟取数、现货模拟委托（市价/限价/止损/OCO）与可配置费用、每步原子保存与确定性重放、训练报告（含 MAE/MFE 与计划执行率）以及结束后的 AI 复盘；模拟数据不进入真实账本。
 - **M5（已完成，PR #9 合并）**：训练工作台——默认比特币训练数据（自动准备 BTC/USDT 全历史日线、4H、1H）、跨局练习账户与账户分析、连续播放、图上成交标记与挂单线拖动改价、画线下单与绘图、快捷买卖与单次撤销；美股/ETF 与加密现货共用一套，不做期货。
 
@@ -39,7 +41,7 @@ cargo run -p delta-cli -- explain --as-of 2020-09-02
 
 ## 安装（Windows 10/11 x64）
 
-正式版下载 `delta-setup-<版本>-x64.exe`，开发版用 `delta-dev-setup-<版本>-x64.exe`；双击即可为当前用户安装，不需要管理员权限。正式版装到 `%LOCALAPPDATA%\Programs\delta`，开发版装到 `%LOCALAPPDATA%\Programs\delta-dev`，两者可同时安装，资料库分别位于 `%LOCALAPPDATA%\delta` 与 `%LOCALAPPDATA%\delta-dev`。安装向导默认简体中文，快捷方式：静默安装（无人参与）首次安装时创建开始菜单与桌面快捷方式；覆盖安装或自动更新时保留已有的快捷方式、不新建（开发版例外：每次都重新创建桌面快捷方式，提示有新版本，但不新建开始菜单快捷方式）；交互式安装时两者都在向导里可选（首次安装默认都勾选，覆盖安装时按现有快捷方式勾选）。升级时若应用正在运行，安装程序先请它保存并退出；应用忙于同步、导入或 AI 时安装中止且不做任何改动，从不强行结束进程。在“设置 → 应用 → 已安装的应用”卸载，只删除程序文件，资料库、笔记、导出与备份都保留。
+正式版下载 `delta-setup-<版本>-x64.exe`，开发版用 `delta-dev-setup-<版本>-x64.exe`；双击即可为当前用户安装，不需要管理员权限。正式版装到 `%LOCALAPPDATA%\Programs\delta`，开发版装到 `%LOCALAPPDATA%\Programs\delta-dev`，两者可同时安装，资料库分别位于 `%LOCALAPPDATA%\delta` 与 `%LOCALAPPDATA%\delta-dev`。安装向导默认简体中文，快捷方式：静默安装（无人参与）首次安装时创建开始菜单与桌面快捷方式；覆盖安装或自动更新时不重建也不改写开始菜单快捷方式（已删除则保持不存在，已存在则原样不动），桌面快捷方式保留已有、不新建（开发版例外：每次静默覆盖安装仍创建桌面快捷方式，提示有新版本，但不动开始菜单）；交互式安装时两者都在向导里可选（首次安装默认都勾选，覆盖安装时按现有快捷方式勾选）。升级时若应用正在运行，安装程序先请它保存并退出；应用忙于同步、导入或 AI 时安装中止且不做任何改动，从不强行结束进程。在“设置 → 应用 → 已安装的应用”卸载，只删除程序文件，资料库、笔记、导出与备份都保留。
 
 **SmartScreen 提示**：安装包没有 Authenticode 代码签名（[#17](https://github.com/chialecode/delta/issues/17)），Windows 可能显示“Windows 已保护你的电脑 / 未知发布者”。只在文件来自 DELTA 官方 GitHub Release 页面时，点“更多信息 → 仍要运行”。正式版的在线更新另用内置公钥校验 Ed25519 签名，签名、版本或通道不符的更新包一律不安装；这一点与 SmartScreen 提示无关。
 
@@ -70,4 +72,4 @@ cargo run -p delta-cli --locked -- verify-stage --stage M3 --plan-version 1.0 --
 
 ## 许可
 
-项目自有源码和文档采用 [Apache-2.0](LICENSE)；第三方依赖保留各自的许可和通知，锁文件盘点见 [依赖许可证据](docs/evidence/2026-11-08-dependency-licenses.md)。代码许可不授予任何行情数据的使用权，数据来源条款见 [技术选型](docs/engineering/technology-selection.md)。
+项目自有源码和文档采用 [MIT](LICENSE)；第三方依赖保留各自的许可和通知（见 [第三方开源通知](THIRD-PARTY-NOTICES.txt) 与 [依赖许可证据](docs/evidence/2026-11-08-dependency-licenses.md)）。代码许可不授予任何行情数据的使用权，数据来源条款见 [技术选型](docs/engineering/technology-selection.md)。

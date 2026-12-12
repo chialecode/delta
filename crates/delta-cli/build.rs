@@ -48,10 +48,7 @@ fn main() {
         .set("ProductName", display)
         .set("FileDescription", &format!("{display} command line"))
         .set("CompanyName", "DELTA Contributors")
-        .set(
-            "LegalCopyright",
-            "Copyright (C) DELTA Contributors. Apache-2.0.",
-        )
+        .set("LegalCopyright", "Copyright (c) 2026 ChialeCode. MIT.")
         .set("OriginalFilename", &format!("{identity}-cli.exe"))
         .set("InternalName", &format!("{identity}-cli"))
         .set("ProductVersion", &version)
