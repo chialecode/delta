@@ -1,13 +1,19 @@
 //! Comprehensive pure math, pure `Painter`, and `nsh-testing::Headless` integration tests
 //! for the interactive K-line candlestick chart page (D-25 quiet, 0 visible windows).
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use chrono::Utc;
 use delta_app::count_visible_windows_for_current_process;
 use delta_app::market_data::{
-    Candle, DatasetKey, ExchangeId, MarketDataStore, MarketType, Timeframe,
+    Candle, ChartDrawing, DatasetKey, ExchangeId, MarketDataStore, MarketType, Timeframe,
 };
 use nsh_core::platform::{ColorScheme, Os};
 use nsh_core::prelude::*;
@@ -15,24 +21,40 @@ use nsh_engine::{EngineConfig, Root};
 use nsh_longbridge::{provide_theme_scope_with, theme::ScopeTokens};
 use nsh_testing::{DragOptions, Headless};
 
+use crate::chart_page::drawings::{
+    compute_measure_stats, format_duration_zh, format_measure_label, handle_drawing_click,
+    screen_point_to_anchor, time_ms_to_logical_index, DrawingAnchor, DrawingClickOutcome,
+    DrawingPreview, DrawingTool,
+};
 use crate::chart_page::header::{
     build_symbol_items, parse_symbol_group_key, resolve_symbol_switch, symbol_group_key,
     timeframe_zh_label,
 };
-use crate::chart_page::renderer::{build_kline_painter, KlineRenderTheme};
+use crate::chart_page::indicators::{
+    compute_boll, compute_ema, compute_macd, compute_rsi, compute_sma, format_indicator_price,
+    IndicatorCache,
+};
+use crate::chart_page::renderer::{
+    build_kline_painter, build_kline_painter_with_overlays, ChartOverlays, KlineRenderTheme,
+};
 use crate::chart_page::viewport::{
     nice_price_ticks, price_to_y, time_ticks, visible_high_low, y_to_price, ChartLayout,
     ChartViewport, MAX_VISIBLE_BARS, MIN_VISIBLE_BARS,
 };
+use crate::chart_page::watchlist::{
+    filter_watchlist_datasets, watchlist_row_test_id, WatchlistMarketFilter,
+};
 use crate::chart_page::{chart_page, chart_right_tool};
 use crate::settings::{
-    ActivePage, CandleColorScheme, ChartDisplayPrefs, RightSidebarTool, ShellLayoutConfig,
+    load_or_default_layout, ActivePage, CandleColorScheme, ChartDisplayPrefs, RightSidebarTool,
+    ShellLayoutConfig, SubIndicator,
 };
 use crate::state::WorkspaceState;
 
 static TEST_HARNESS_LOCK: Mutex<()> = Mutex::new(());
 static TEST_HARNESS_CONFIG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
 static TEST_OBSERVED_STATE: Mutex<Option<ObservedSnapshot>> = Mutex::new(None);
+static TEST_HARNESS_BASE_URL: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Clone)]
 struct HarnessConfig {
@@ -48,6 +70,7 @@ struct ObservedSnapshot {
     has_readout: bool,
     readout_hovered: bool,
     readout_visible_count: usize,
+    readout_total_count: usize,
     readout_period_high: f64,
     readout_period_low: f64,
 }
@@ -114,6 +137,10 @@ fn ChartTestHarness() -> impl IntoElement {
             show_right_tool: None,
         });
     let state = WorkspaceState::new("DELTA", cfg.data_dir, ShellLayoutConfig::default());
+    state.install_workspace_download_poller();
+    state
+        .okx_base_url_override
+        .set(TEST_HARNESS_BASE_URL.lock().unwrap().clone());
     provide_context(state);
     let _t = provide_theme_scope_with(ScopeTokens::new(), move || state.theme_appearance());
 
@@ -126,6 +153,7 @@ fn ChartTestHarness() -> impl IntoElement {
             has_readout: readout.is_some(),
             readout_hovered: readout.as_ref().is_some_and(|r| r.is_hovered),
             readout_visible_count: readout.as_ref().map_or(0, |r| r.visible_count),
+            readout_total_count: readout.as_ref().map_or(0, |r| r.total_count),
             readout_period_high: readout.as_ref().map_or(0.0, |r| r.period_high),
             readout_period_low: readout.as_ref().map_or(0.0, |r| r.period_low),
         };
@@ -811,6 +839,732 @@ fn headless_chart_overview_sidebar_and_missing_timeframe_jump_work_cleanly() {
     assert_eq!(observed().active_page, ActivePage::Data);
     assert_eq!(count_visible_windows_for_current_process(), 0);
 
+    *TEST_HARNESS_CONFIG.lock().unwrap() = None;
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+// =========================================================================
+// 4. Direction A Pro tests: indicators, drawings, watchlist, overlays, update
+// =========================================================================
+
+fn candles_from_closes(closes: &[f64], start_ms: i64, tf: Timeframe) -> Vec<Candle> {
+    let step = tf.millis();
+    closes
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| Candle {
+            open_time_ms: start_ms + (i as i64) * step,
+            open: c,
+            high: c + 1.0,
+            low: (c - 1.0).max(0.01),
+            close: c,
+            volume: 100.0 + i as f64,
+            quote_volume: (100.0 + i as f64) * c,
+        })
+        .collect()
+}
+
+#[test]
+fn indicators_sma_ema_boll_macd_rsi_math_and_edge_cases() {
+    // Empty and short series yield safe `None` slots without panicking.
+    assert!(compute_sma(&[], 7).is_empty());
+    assert!(compute_ema(&[], 12).is_empty());
+    assert!(compute_rsi(&[], 14).is_empty());
+    let empty_macd = compute_macd(&[], 12, 26, 9);
+    assert!(empty_macd.dif.is_empty() && empty_macd.dea.is_empty() && empty_macd.hist.is_empty());
+
+    let short = candles_from_closes(&[10.0, 20.0, 30.0], 1_736_121_600_000, Timeframe::M15);
+    assert_eq!(compute_sma(&short, 5), vec![None, None, None]);
+    assert_eq!(compute_ema(&short, 5), vec![None, None, None]);
+    assert_eq!(compute_boll(&short, 5, 2.0).middle, vec![None, None, None]);
+    assert_eq!(compute_rsi(&short, 14), vec![None, None, None]);
+    assert_eq!(format_indicator_price(None), "-");
+
+    // Exact SMA & EMA verification on linear closes [10, 20, 30, 40, 50].
+    let seq = candles_from_closes(
+        &[10.0, 20.0, 30.0, 40.0, 50.0],
+        1_736_121_600_000,
+        Timeframe::M15,
+    );
+    let sma3 = compute_sma(&seq, 3);
+    assert_eq!(sma3[0], None);
+    assert_eq!(sma3[1], None);
+    assert!((sma3[2].unwrap() - 20.0).abs() < 1e-9);
+    assert!((sma3[3].unwrap() - 30.0).abs() < 1e-9);
+    assert!((sma3[4].unwrap() - 40.0).abs() < 1e-9);
+
+    let ema3 = compute_ema(&seq, 3);
+    assert_eq!(ema3[0], None);
+    assert_eq!(ema3[1], None);
+    assert!((ema3[2].unwrap() - 20.0).abs() < 1e-9); // seeded by SMA(3)
+    assert!((ema3[3].unwrap() - 30.0).abs() < 1e-9); // k = 2/(3+1) = 0.5 -> 40*0.5 + 20*0.5
+    assert!((ema3[4].unwrap() - 40.0).abs() < 1e-9);
+
+    // Exact BOLL(4, 2.0) population stddev on [10, 20, 30, 40]: mean=25, var=125, std=sqrt(125).
+    let boll4 = compute_boll(&seq, 4, 2.0);
+    let expected_std = 125.0_f64.sqrt();
+    assert!(boll4.middle[2].is_none());
+    assert!((boll4.middle[3].unwrap() - 25.0).abs() < 1e-9);
+    assert!((boll4.upper[3].unwrap() - (25.0 + 2.0 * expected_std)).abs() < 1e-9);
+    assert!((boll4.lower[3].unwrap() - (25.0 - 2.0 * expected_std)).abs() < 1e-9);
+
+    // Flat series: BOLL upper == mid == lower, RSI == 50.0.
+    let flat = flat_candles(30, 1_736_121_600_000, Timeframe::M15, 100.0);
+    let flat_boll = compute_boll(&flat, 20, 2.0);
+    assert!((flat_boll.upper[29].unwrap() - 100.0).abs() < 1e-9);
+    assert!((flat_boll.lower[29].unwrap() - 100.0).abs() < 1e-9);
+    let flat_rsi = compute_rsi(&flat, 14);
+    assert!(flat_rsi[13].is_none());
+    assert!((flat_rsi[14].unwrap() - 50.0).abs() < 1e-9);
+    assert!((flat_rsi[29].unwrap() - 50.0).abs() < 1e-9);
+
+    // Monotonic rising -> RSI == 100.0; monotonic falling -> RSI == 0.0.
+    let rising_closes: Vec<f64> = (1..=30).map(|i| 100.0 + i as f64).collect();
+    let falling_closes: Vec<f64> = (1..=30).map(|i| 200.0 - i as f64).collect();
+    let rising_rsi = compute_rsi(
+        &candles_from_closes(&rising_closes, 1_736_121_600_000, Timeframe::M15),
+        14,
+    );
+    let falling_rsi = compute_rsi(
+        &candles_from_closes(&falling_closes, 1_736_121_600_000, Timeframe::M15),
+        14,
+    );
+    assert!((rising_rsi[29].unwrap() - 100.0).abs() < 1e-9);
+    assert!((falling_rsi[29].unwrap() - 0.0).abs() < 1e-9);
+
+    // MACD(12, 26, 9) and IndicatorCache on 140 realistic candles.
+    let data = sample_candles(140, 1_736_121_600_000, Timeframe::M15, 45_000.0);
+    let cache = IndicatorCache::compute(&data);
+    assert!(cache.ma7[6].is_some() && cache.ma7[5].is_none());
+    assert!(cache.ma25[24].is_some() && cache.ma25[23].is_none());
+    assert!(cache.ma99[98].is_some() && cache.ma99[97].is_none());
+    assert!(cache.ema12[11].is_some() && cache.ema26[25].is_some());
+    assert!(cache.macd.dif[25].is_some() && cache.macd.dea[33].is_some());
+    for i in 33..data.len() {
+        let dif = cache.macd.dif[i].unwrap();
+        let dea = cache.macd.dea[i].unwrap();
+        let hist = cache.macd.hist[i].unwrap();
+        assert!((hist - (dif - dea)).abs() < 1e-9);
+        let rsi = cache.rsi14[i].unwrap();
+        assert!((0.0..=100.0).contains(&rsi));
+    }
+    let readout = cache.readout_at(&data, data.len() - 1);
+    assert!(readout.ma7.is_some() && readout.ma99.is_some());
+    assert!(readout.boll_upper.unwrap() >= readout.boll_lower.unwrap());
+    assert!(readout.macd_hist.is_some() && readout.rsi14.is_some());
+}
+
+#[test]
+fn drawings_projection_measure_stats_watchlist_filter_and_store_roundtrip() {
+    let start_ms = 1_736_121_600_000_i64;
+    let candles = sample_candles(100, start_ms, Timeframe::M15, 50_000.0);
+    let vp = ChartViewport::fit_latest(candles.len());
+    let layout =
+        ChartLayout::compute_for_sub_indicator(size(px(900.0), px(520.0)), SubIndicator::Macd)
+            .expect("MACD layout");
+    assert_eq!(layout.sub_indicator, SubIndicator::Macd);
+    assert!(layout.has_sub_pane());
+    assert!(!ChartLayout::compute_for_sub_indicator(
+        size(px(900.0), px(520.0)),
+        SubIndicator::None
+    )
+    .unwrap()
+    .has_sub_pane());
+
+    // Exact, interpolated, and extrapolated timestamp-to-logical-index mapping.
+    let step = Timeframe::M15.millis();
+    assert_eq!(
+        time_ms_to_logical_index(&candles, Timeframe::M15, candles[20].open_time_ms),
+        Some(20.0)
+    );
+    let half = time_ms_to_logical_index(
+        &candles,
+        Timeframe::M15,
+        candles[20].open_time_ms + step / 2,
+    )
+    .unwrap();
+    assert!((half - 20.5).abs() < 1e-6);
+    let future = time_ms_to_logical_index(
+        &candles,
+        Timeframe::M15,
+        candles[99].open_time_ms + 2 * step,
+    )
+    .unwrap();
+    assert!((future - 101.0).abs() < 1e-6);
+
+    // Pointer-to-anchor conversion inside vs outside price pane.
+    let (lo, hi) = vp.price_bounds(&candles);
+    let inside = screen_point_to_anchor(
+        point(px(300.0), px(140.0)),
+        &candles,
+        Timeframe::M15,
+        &vp,
+        &layout,
+        lo,
+        hi,
+    )
+    .expect("inside price pane yields anchor");
+    assert!(inside.time_ms > 0 && inside.price > lo && inside.price < hi);
+    assert!(screen_point_to_anchor(
+        point(px(layout.y_axis_left + 10.0), px(140.0)),
+        &candles,
+        Timeframe::M15,
+        &vp,
+        &layout,
+        lo,
+        hi,
+    )
+    .is_none());
+
+    // Placement state machine for Cursor, HorizontalLine, TrendLine, MeasureRange.
+    let a1 = DrawingAnchor {
+        time_ms: candles[10].open_time_ms,
+        price: 50_000.0,
+    };
+    let a2 = DrawingAnchor {
+        time_ms: candles[20].open_time_ms,
+        price: 52_500.0,
+    };
+    assert_eq!(
+        handle_drawing_click(DrawingTool::Cursor, None, a1),
+        DrawingClickOutcome::Noop
+    );
+    let hline = match handle_drawing_click(DrawingTool::HorizontalLine, None, a1) {
+        DrawingClickOutcome::DrawingAdded(d) => d,
+        other => panic!("expected HorizontalLine, got {other:?}"),
+    };
+    assert_eq!(
+        handle_drawing_click(DrawingTool::TrendLine, None, a1),
+        DrawingClickOutcome::AnchorStarted(a1)
+    );
+    let trend = match handle_drawing_click(DrawingTool::TrendLine, Some(a1), a2) {
+        DrawingClickOutcome::DrawingAdded(d) => d,
+        other => panic!("expected TrendLine, got {other:?}"),
+    };
+    let measure = match handle_drawing_click(DrawingTool::MeasureRange, Some(a1), a2) {
+        DrawingClickOutcome::DrawingAdded(d) => d,
+        other => panic!("expected MeasureRange, got {other:?}"),
+    };
+
+    // Measure stats and formatting.
+    let stats = compute_measure_stats(
+        &candles,
+        Timeframe::M15,
+        a1.time_ms,
+        a1.price,
+        a2.time_ms,
+        a2.price,
+    );
+    assert!((stats.price_delta - 2_500.0).abs() < 1e-6);
+    assert!((stats.pct_change - 5.0).abs() < 1e-6);
+    assert_eq!(stats.bar_count, 10);
+    assert!(stats.is_positive);
+    assert_eq!(format_duration_zh(10 * step), "2时30分");
+    let label = format_measure_label(&stats);
+    assert!(label.contains("+5.00%") && label.contains("10根") && label.contains("2时30分"));
+
+    // MarketDataStore drawings persistence + watchlist filtering.
+    let dir = temp_dir("drawings_watchlist_unit");
+    let store = MarketDataStore::new(&dir);
+    let btc_spot = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    let eth_swap = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Swap,
+        "ETH-USDT-SWAP",
+        Timeframe::H1,
+    )
+    .unwrap();
+    store
+        .merge_and_save(&btc_spot, &candles, "https://www.okx.com")
+        .unwrap();
+    store
+        .merge_and_save(
+            &eth_swap,
+            &sample_candles(40, start_ms, Timeframe::H1, 3_200.0),
+            "https://www.okx.com",
+        )
+        .unwrap();
+
+    let saved = vec![hline, trend, measure];
+    store.save_drawings(&btc_spot, &saved).unwrap();
+    assert_eq!(store.load_drawings(&btc_spot).unwrap(), saved);
+
+    let all_ds = store.list_datasets().unwrap();
+    assert_eq!(
+        filter_watchlist_datasets(&all_ds, "", WatchlistMarketFilter::All).len(),
+        2
+    );
+    assert_eq!(
+        filter_watchlist_datasets(&all_ds, "", WatchlistMarketFilter::Spot).len(),
+        1
+    );
+    assert_eq!(
+        filter_watchlist_datasets(&all_ds, "eth", WatchlistMarketFilter::Swap).len(),
+        1
+    );
+    assert_eq!(
+        watchlist_row_test_id(&eth_swap),
+        "chart-watchlist-row-okx-swap-eth-usdt-swap-1h"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
+    let sz = size(px(1000.0), px(580.0));
+    let candles = sample_candles(140, 1_736_121_600_000, Timeframe::M15, 46_000.0);
+    let vp = ChartViewport::fit_latest(candles.len());
+    let cache = IndicatorCache::compute(&candles);
+    let drawings = vec![
+        ChartDrawing::HorizontalLine {
+            id: "hline-1".to_string(),
+            price: candles[120].close,
+            label: None,
+        },
+        ChartDrawing::TrendLine {
+            id: "trend-1".to_string(),
+            start_time_ms: candles[90].open_time_ms,
+            start_price: candles[90].low,
+            end_time_ms: candles[130].open_time_ms,
+            end_price: candles[130].high,
+        },
+        ChartDrawing::MeasureRange {
+            id: "measure-1".to_string(),
+            start_time_ms: candles[100].open_time_ms,
+            start_price: candles[100].open,
+            end_time_ms: candles[125].open_time_ms,
+            end_price: candles[125].close,
+        },
+    ];
+    let preview = DrawingPreview {
+        tool: DrawingTool::MeasureRange,
+        start: DrawingAnchor {
+            time_ms: candles[110].open_time_ms,
+            price: candles[110].low,
+        },
+        current: DrawingAnchor {
+            time_ms: candles[135].open_time_ms,
+            price: candles[135].high,
+        },
+    };
+
+    for is_dark in [false, true] {
+        let theme = if is_dark {
+            KlineRenderTheme::dark(CandleColorScheme::GreenUpRedDown)
+        } else {
+            KlineRenderTheme::light(CandleColorScheme::GreenUpRedDown)
+        };
+        let base_prefs = ChartDisplayPrefs {
+            show_ma: false,
+            show_ema: false,
+            show_boll: false,
+            sub_indicator: SubIndicator::None,
+            show_volume: false,
+            ..ChartDisplayPrefs::default()
+        };
+        let base_ops = build_kline_painter_with_overlays(
+            sz,
+            &candles,
+            Timeframe::M15,
+            &vp,
+            None,
+            &base_prefs,
+            &theme,
+            "BTC-USDT 现货",
+            &ChartOverlays::default(),
+        )
+        .finish()
+        .ops
+        .len();
+
+        for sub in [SubIndicator::Macd, SubIndicator::Rsi] {
+            let full_prefs = ChartDisplayPrefs {
+                show_ma: true,
+                show_ema: true,
+                show_boll: true,
+                sub_indicator: sub,
+                show_volume: false,
+                ..ChartDisplayPrefs::default()
+            };
+            let overlays = ChartOverlays {
+                indicators: Some(&cache),
+                drawings: &drawings,
+                preview: Some(preview),
+            };
+            let painted = build_kline_painter_with_overlays(
+                sz,
+                &candles,
+                Timeframe::M15,
+                &vp,
+                Some(point(px(450.0), px(200.0))),
+                &full_prefs,
+                &theme,
+                "BTC-USDT 现货",
+                &overlays,
+            )
+            .finish();
+            assert!(
+                painted.ops.len() > base_ops + 30,
+                "indicators, {sub:?} sub-pane, drawings, and preview should add drawing ops"
+            );
+            let label = &painted.nodes[0].label;
+            assert!(label.contains("指标 MA/EMA/BOLL"), "label={label}");
+            assert!(
+                label.contains(&format!("副图 {}", sub.label())),
+                "label={label}"
+            );
+            assert!(label.contains("画线 3"), "label={label}");
+            assert!(label.contains("绘制中"), "label={label}");
+        }
+    }
+}
+
+#[test]
+fn headless_watchlist_indicators_subpanes_and_right_display_sync() {
+    let _guard = TEST_HARNESS_LOCK.lock().unwrap();
+    let dir = temp_dir("watchlist_indicators");
+    let store = MarketDataStore::new(&dir);
+
+    let btc_spot = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    let eth_swap = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Swap,
+        "ETH-USDT-SWAP",
+        Timeframe::H1,
+    )
+    .unwrap();
+    store
+        .merge_and_save(
+            &btc_spot,
+            &sample_candles(120, 1_736_121_600_000, Timeframe::M15, 46_500.0),
+            "https://www.okx.com",
+        )
+        .unwrap();
+    store
+        .merge_and_save(
+            &eth_swap,
+            &sample_candles(120, 1_736_121_600_000, Timeframe::H1, 3_200.0),
+            "https://www.okx.com",
+        )
+        .unwrap();
+
+    let mut app = start_desktop_headless(HarnessConfig {
+        data_dir: Some(dir.clone()),
+        show_right_tool: Some(RightSidebarTool::ChartDisplay),
+    });
+
+    app.wait_for("id:chart-watchlist")
+        .expect("watchlist visible by default");
+    app.wait_for("id:chart-indicator-readout")
+        .expect("indicator readout visible");
+    app.wait_for("id:chart-sub-indicator-bar")
+        .expect("sub-indicator strip visible");
+
+    let eth_row_sel = format!("id:{}", watchlist_row_test_id(&eth_swap));
+    let btc_row_sel = format!("id:{}", watchlist_row_test_id(&btc_spot));
+    app.wait_for(&eth_row_sel).expect("ETH row renders");
+    app.wait_for(&btc_row_sel).expect("BTC row renders");
+
+    // Market filter pills narrow the watchlist cleanly.
+    app.press("id:chart-watchlist-filter-swap")
+        .expect("filter swap");
+    app.wait_for(&eth_row_sel).expect("ETH swap row remains");
+    assert!(
+        app.screen().layout(&btc_row_sel).unwrap().is_none(),
+        "spot row should be filtered out under swap pill"
+    );
+    app.press("id:chart-watchlist-filter-all")
+        .expect("restore all filter");
+    app.wait_for(&btc_row_sel).expect("BTC row returns");
+
+    // Search filters to ETH and clicking switches active dataset immediately.
+    app.type_text("id:chart-watchlist-search", "ETH")
+        .expect("search watchlist");
+    app.wait_for(&eth_row_sel).expect("ETH matches search");
+    app.press(&eth_row_sel).expect("click ETH watchlist row");
+    assert_eq!(observed().selected, Some(eth_swap.clone()));
+
+    // Collapse & restore watchlist via button and toolbar toggle, persisted to layout.json.
+    app.press("id:chart-watchlist-collapse")
+        .expect("collapse watchlist");
+    assert!(!observed().chart_display.show_watchlist);
+    assert!(!load_or_default_layout(&dir).0.chart_display.show_watchlist);
+    app.press("id:chart-toggle-watchlist")
+        .expect("reopen watchlist");
+    app.wait_for("id:chart-watchlist")
+        .expect("watchlist reappears");
+    assert!(observed().chart_display.show_watchlist);
+
+    // Indicator overlay pills & live readout.
+    assert!(observed().chart_display.show_ma);
+    app.press("id:chart-toggle-ema").expect("enable EMA");
+    app.press("id:chart-toggle-boll").expect("enable BOLL");
+    assert!(observed().chart_display.show_ema && observed().chart_display.show_boll);
+    assert!(app.screen().matches("text:/EMA12/").unwrap());
+    assert!(app.screen().matches("text:/BOLL/").unwrap());
+    app.press("id:chart-toggle-ma").expect("disable MA");
+    assert!(!observed().chart_display.show_ma);
+
+    // Bottom sub-indicator tabs keep `sub_indicator` and `show_volume` synced.
+    app.press("id:chart-sub-macd").expect("switch to MACD");
+    assert_eq!(observed().chart_display.sub_indicator, SubIndicator::Macd);
+    assert!(!observed().chart_display.show_volume);
+    assert!(app.screen().matches("text:/DIF/").unwrap());
+
+    app.press("id:chart-sub-rsi").expect("switch to RSI");
+    assert_eq!(observed().chart_display.sub_indicator, SubIndicator::Rsi);
+    assert!(app.screen().matches("text:/RSI14/").unwrap());
+
+    app.press("id:chart-sub-none").expect("hide sub-pane");
+    assert_eq!(observed().chart_display.sub_indicator, SubIndicator::None);
+
+    app.press("id:chart-sub-volume").expect("back to volume");
+    assert_eq!(observed().chart_display.sub_indicator, SubIndicator::Volume);
+    assert!(observed().chart_display.show_volume);
+
+    // Right sidebar ChartDisplay controls stay synced.
+    app.press("id:chart-right-toggle-ma")
+        .expect("toggle MA from right sidebar");
+    assert!(observed().chart_display.show_ma);
+    app.press("id:chart-right-sub-macd")
+        .expect("select MACD from right sidebar");
+    assert_eq!(observed().chart_display.sub_indicator, SubIndicator::Macd);
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+
+    *TEST_HARNESS_CONFIG.lock().unwrap() = None;
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn headless_drawing_tools_place_escape_undo_clear_and_persist_to_disk() {
+    let _guard = TEST_HARNESS_LOCK.lock().unwrap();
+    let dir = temp_dir("drawing_tools");
+    let store = MarketDataStore::new(&dir);
+    let key = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    store
+        .merge_and_save(
+            &key,
+            &sample_candles(120, 1_736_121_600_000, Timeframe::M15, 48_000.0),
+            "https://www.okx.com",
+        )
+        .unwrap();
+
+    let mut app = start_desktop_headless(HarnessConfig {
+        data_dir: Some(dir.clone()),
+        show_right_tool: None,
+    });
+
+    app.wait_for("id:chart-drawing-toolbar")
+        .expect("drawing toolbar renders");
+    app.wait_for("id:kline-canvas-node")
+        .expect("canvas renders");
+
+    let canvas_bounds = app
+        .screen()
+        .layout("id:chart-canvas-container")
+        .unwrap()
+        .expect("canvas layout")
+        .bounds;
+    let p1 = point(
+        px(canvas_bounds.size.width.0 * 0.28),
+        px(canvas_bounds.size.height.0 * 0.42),
+    );
+    let p2 = point(
+        px(canvas_bounds.size.width.0 * 0.56),
+        px(canvas_bounds.size.height.0 * 0.26),
+    );
+
+    // 1. Place HorizontalLine in 1 click -> persisted immediately to drawings.json.
+    app.press("id:chart-tool-hline").expect("select hline tool");
+    app.press_at("id:chart-canvas-container", p1)
+        .expect("place horizontal line");
+    let persisted = store.load_drawings(&key).unwrap();
+    assert_eq!(persisted.len(), 1);
+    assert!(matches!(persisted[0], ChartDrawing::HorizontalLine { .. }));
+    assert!(app.screen().shows("画线 1"));
+
+    // 2. TrendLine: 1st click starts anchor, Escape cancels it without adding; then 2 clicks place it.
+    app.press("id:chart-tool-trendline")
+        .expect("select trendline tool");
+    app.press_at("id:chart-canvas-container", p1)
+        .expect("start trendline anchor");
+    assert!(app.screen().matches("text:/点击终点完成趋势线/").unwrap());
+    app.press_key("escape")
+        .expect("Escape cancels in-progress anchor");
+    assert_eq!(store.load_drawings(&key).unwrap().len(), 1);
+    assert!(app.screen().matches("text:/点击起点/").unwrap());
+
+    app.press_at("id:chart-canvas-container", p1)
+        .expect("trendline start");
+    app.press_at("id:chart-canvas-container", p2)
+        .expect("trendline end");
+    let persisted = store.load_drawings(&key).unwrap();
+    assert_eq!(persisted.len(), 2);
+    assert!(matches!(persisted[1], ChartDrawing::TrendLine { .. }));
+
+    // 3. MeasureRange: 2 clicks place shaded range and persist to disk.
+    app.press("id:chart-tool-measure")
+        .expect("select measure tool");
+    app.press_at("id:chart-canvas-container", p1)
+        .expect("measure start");
+    app.press_at("id:chart-canvas-container", p2)
+        .expect("measure end");
+    let persisted = store.load_drawings(&key).unwrap();
+    assert_eq!(persisted.len(), 3);
+    assert!(matches!(persisted[2], ChartDrawing::MeasureRange { .. }));
+    assert!(app.screen().shows("画线 3"));
+
+    // Escape while idle returns to Cursor mode.
+    app.press_key("escape").expect("Escape exits drawing tool");
+
+    // 4. Undo pops the last drawing and updates drawings.json; Clear removes all drawings.
+    app.press("id:chart-draw-undo").expect("undo last drawing");
+    assert_eq!(store.load_drawings(&key).unwrap().len(), 2);
+    assert!(app.screen().shows("画线 2"));
+
+    app.press("id:chart-draw-clear").expect("clear drawings");
+    assert!(store.load_drawings(&key).unwrap().is_empty());
+    assert!(app.screen().shows("画线 0"));
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+
+    *TEST_HARNESS_CONFIG.lock().unwrap() = None;
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn parse_test_query(target: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some((_, qs)) = target.split_once('?') {
+        for pair in qs.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                out.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn headless_incremental_update_fetches_and_merges_latest_candles() {
+    let _guard = TEST_HARNESS_LOCK.lock().unwrap();
+    let dir = temp_dir("incremental_update");
+    let store = MarketDataStore::new(&dir);
+    let key = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+
+    let now_ms = Utc::now().timestamp_millis();
+    let step = Timeframe::M15.millis();
+    let latest_closed = Timeframe::M15.floor_ms(now_ms) - step;
+    let seed_count = 40usize;
+    let seed_start = latest_closed - (seed_count as i64 + 1) * step;
+    let seeded = sample_candles(seed_count, seed_start, Timeframe::M15, 62_000.0);
+    store
+        .merge_and_save(&key, &seeded, "https://www.okx.com")
+        .unwrap();
+
+    let new_times = [latest_closed, latest_closed - step];
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock OKX server");
+    listener.set_nonblocking(true).expect("set nonblocking");
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let server = std::thread::spawn(move || {
+        while !stop_c.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let target = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or_default();
+                    let after = parse_test_query(target)
+                        .get("after")
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .unwrap_or(i64::MAX);
+                    let body = if after > new_times[0] {
+                        let rows: Vec<String> = new_times
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &ts)| {
+                                let open = 63_000.0 + (i as f64) * 20.0;
+                                format!(
+                                    r#"["{ts}","{open}","{}","{}","{}","25.0","25.0","1575000","1"]"#,
+                                    open + 40.0,
+                                    open - 30.0,
+                                    open + 15.0
+                                )
+                            })
+                            .collect();
+                        format!(r#"{{"code":"0","msg":"","data":[{}]}}"#, rows.join(","))
+                    } else {
+                        r#"{"code":"0","msg":"","data":[]}"#.to_string()
+                    };
+                    let wire = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(wire.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    *TEST_HARNESS_BASE_URL.lock().unwrap() = Some(base_url);
+    let mut app = start_desktop_headless(HarnessConfig {
+        data_dir: Some(dir.clone()),
+        show_right_tool: None,
+    });
+    app.wait_for("id:chart-incremental-update")
+        .expect("incremental update button mounts");
+    assert_eq!(observed().readout_total_count, 40);
+
+    app.press("id:chart-incremental-update")
+        .expect("trigger incremental update");
+    app.wait_for("label:/共 42 根/")
+        .expect("chart reloads with 2 newly merged candles");
+    assert_eq!(observed().readout_total_count, 42);
+    assert_eq!(store.load_candles(&key, None, None).unwrap().len(), 42);
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = server.join();
+    *TEST_HARNESS_BASE_URL.lock().unwrap() = None;
     *TEST_HARNESS_CONFIG.lock().unwrap() = None;
     fs::remove_dir_all(&dir).unwrap();
 }

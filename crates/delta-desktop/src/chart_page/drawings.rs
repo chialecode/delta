@@ -211,28 +211,27 @@ pub fn screen_point_to_anchor(
         return None;
     };
 
-    let time_ms = if let Some(idx) =
-        viewport.x_to_bar_index(pt.x.0, layout.plot_width, candles.len())
-    {
-        candles[idx].open_time_ms
-    } else {
-        let logical = viewport.x_to_logical_index(pt.x.0, layout.plot_width)?;
-        let snapped_bar = logical.floor() as i64;
-        let step = timeframe.millis().max(1);
-        if snapped_bar < 0 {
-            candles[0]
-                .open_time_ms
-                .saturating_add(snapped_bar.saturating_mul(step))
-                .max(1)
+    let time_ms =
+        if let Some(idx) = viewport.x_to_bar_index(pt.x.0, layout.plot_width, candles.len()) {
+            candles[idx].open_time_ms
         } else {
-            let last_idx = (candles.len() - 1) as i64;
-            let extra = snapped_bar.saturating_sub(last_idx);
-            candles[candles.len() - 1]
-                .open_time_ms
-                .saturating_add(extra.saturating_mul(step))
-                .max(1)
-        }
-    };
+            let logical = viewport.x_to_logical_index(pt.x.0, layout.plot_width)?;
+            let snapped_bar = logical.floor() as i64;
+            let step = timeframe.millis().max(1);
+            if snapped_bar < 0 {
+                candles[0]
+                    .open_time_ms
+                    .saturating_add(snapped_bar.saturating_mul(step))
+                    .max(1)
+            } else {
+                let last_idx = (candles.len() - 1) as i64;
+                let extra = snapped_bar.saturating_sub(last_idx);
+                candles[candles.len() - 1]
+                    .open_time_ms
+                    .saturating_add(extra.saturating_mul(step))
+                    .max(1)
+            }
+        };
 
     if time_ms <= 0 {
         return None;

@@ -316,103 +316,98 @@ pub fn chart_watchlist(
                     ),
                 };
 
-                let row = view()
-                    .test_id(&row_id)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .px_2()
-                    .py(px(6.0))
-                    .gap(px(6.0))
-                    .cursor(Cursor::Pointer)
-                    .select_none()
-                    .bg(move || {
-                        if is_active {
-                            t.color(semantic::ACCENT)
-                        } else {
-                            t.color(semantic::SIDEBAR)
-                        }
-                    })
-                    .border_l(px(2.5))
-                    .border_color(move || {
-                        if is_active {
-                            t.color(semantic::PRIMARY)
-                        } else {
-                            t.color(semantic::SIDEBAR)
-                        }
-                    })
-                    .on_press(move |_: &nsh_core::PressEvent| {
-                        state.selected_dataset.set(Some(click_key.clone()));
-                    })
-                    .child(
-                        view()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .gap(px(3.0))
-                            .child(
-                                text(symbol_text)
-                                    .text_xs()
-                                    .font_weight(if is_active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(move || t.color(semantic::FOREGROUND)),
-                            )
-                            .child(
-                                view()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(
-                                        text(market_label)
-                                            .text_xs()
-                                            .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                                    )
-                                    .child(
-                                        text("·")
-                                            .text_xs()
-                                            .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                                    )
-                                    .child(
-                                        text(tf_label)
-                                            .text_xs()
-                                            .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        view()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .flex_shrink_0()
-                            .gap(px(2.0))
-                            .child(
-                                text(price_str)
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(move || t.color(semantic::FOREGROUND)),
-                            )
-                            .child(
-                                view()
-                                    .px(px(5.0))
-                                    .py(px(1.0))
-                                    .rounded(px(4.0))
-                                    .bg(pct_bg)
-                                    .child(
-                                        text(pct_str)
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(pct_fg),
-                                    ),
-                            ),
-                    );
+                let row =
+                    view()
+                        .test_id(&row_id)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .px_2()
+                        .py(px(6.0))
+                        .gap(px(6.0))
+                        .cursor(Cursor::Pointer)
+                        .select_none()
+                        .bg(move || {
+                            if is_active {
+                                t.color(semantic::ACCENT)
+                            } else {
+                                t.color(semantic::SIDEBAR)
+                            }
+                        })
+                        .border_l(px(2.5))
+                        .border_color(move || {
+                            if is_active {
+                                t.color(semantic::PRIMARY)
+                            } else {
+                                t.color(semantic::SIDEBAR)
+                            }
+                        })
+                        .on_press(move |_: &nsh_core::PressEvent| {
+                            state.selected_dataset.set(Some(click_key.clone()));
+                        })
+                        .child(
+                            view()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .gap(px(3.0))
+                                .child(
+                                    text(symbol_text)
+                                        .text_xs()
+                                        .font_weight(if is_active {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(move || t.color(semantic::FOREGROUND)),
+                                )
+                                .child(
+                                    view()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(text(market_label).text_xs().text_color(move || {
+                                            t.color(semantic::MUTED_FOREGROUND)
+                                        }))
+                                        .child(text("·").text_xs().text_color(move || {
+                                            t.color(semantic::MUTED_FOREGROUND)
+                                        }))
+                                        .child(text(tf_label).text_xs().text_color(move || {
+                                            t.color(semantic::MUTED_FOREGROUND)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .flex_shrink_0()
+                                .gap(px(2.0))
+                                .child(
+                                    text(price_str)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || t.color(semantic::FOREGROUND)),
+                                )
+                                .child(
+                                    view()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(4.0))
+                                        .bg(pct_bg)
+                                        .child(
+                                            text(pct_str)
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(pct_fg),
+                                        ),
+                                ),
+                        );
 
                 col = col.child(row);
             }

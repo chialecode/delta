@@ -1,7 +1,9 @@
 //! Chart page top toolbar (symbol selector, timeframe switcher, zoom/reset controls),
 //! missing-timeframe inline banner, OHLCV live readout strip, and empty state.
 
-use delta_app::market_data::{DatasetKey, DatasetSummary, ExchangeId, MarketType, Timeframe};
+use delta_app::market_data::{
+    ChartDrawing, DatasetKey, DatasetSummary, ExchangeId, MarketType, Timeframe,
+};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 use nsh_longbridge::{
@@ -11,9 +13,17 @@ use nsh_longbridge::{
     SelectValue, Size as UiSize,
 };
 
+use crate::chart_page::drawings::{DrawingAnchor, DrawingTool};
+use crate::chart_page::indicators::{
+    format_indicator_price, format_macd_value, format_optional_volume, format_rsi_value,
+    IndicatorPalette, IndicatorReadout,
+};
 use crate::chart_page::renderer::KlineRenderTheme;
-use crate::icons::icon_candlestick;
-use crate::settings::ActivePage;
+use crate::icons::{
+    icon_candlestick, icon_cursor, icon_hline, icon_panel_left, icon_refresh, icon_ruler,
+    icon_trash, icon_trendline, icon_undo,
+};
+use crate::settings::{ActivePage, SubIndicator};
 use crate::state::{
     format_price, format_utc_timestamp, format_volume, ChartReadoutSnapshot, WorkspaceState,
 };
@@ -123,16 +133,37 @@ pub fn has_downloaded_timeframe(
         .map(|ds| ds.key.clone())
 }
 
-/// Top compact toolbar (`min_h(40px)` with responsive wrapping): symbol selector, timeframe
-/// quick switcher, zoom/reset controls, and quick jump to the Data page.
+/// Top compact toolbar (`min_h(40px)` with responsive wrapping): watchlist toggle, symbol
+/// selector, timeframe quick switcher, zoom/reset controls, incremental update, and quick jump
+/// to the Data page.
 pub fn chart_toolbar(
     state: WorkspaceState,
     missing_tf_notice: Signal<Option<Timeframe>>,
     on_zoom_in: impl Fn() + 'static,
     on_zoom_out: impl Fn() + 'static,
     on_reset_view: impl Fn() + 'static,
+    on_incremental_update: impl Fn() + 'static,
 ) -> impl IntoElement {
     let t = theme();
+
+    let watchlist_toggle = button()
+        .test_id("chart-toggle-watchlist")
+        .variant(move || {
+            if state.chart_display.get().show_watchlist {
+                ButtonVariant::Secondary
+            } else {
+                ButtonVariant::Ghost
+            }
+        })
+        .size(UiSize::Xs)
+        .icon_only(true)
+        .selected(move || state.chart_display.get().show_watchlist)
+        .accessibility_label("显示/隐藏本地标的列表")
+        .tooltip(tooltip().placement(Placement::Bottom).child("本地标的列表"))
+        .on_press(move |_: &LbPressEvent| {
+            state.update_chart_display(|p| p.show_watchlist = !p.show_watchlist);
+        })
+        .child(icon_panel_left(14.0));
 
     let symbol_selector = select()
         .trigger_test_id("chart-symbol-select")
@@ -276,6 +307,21 @@ pub fn chart_toolbar(
         .on_press(move |_: &LbPressEvent| on_reset_view())
         .child("重置");
 
+    let incremental_btn = button()
+        .test_id("chart-incremental-update")
+        .variant(ButtonVariant::Ghost)
+        .size(UiSize::Xs)
+        .icon_only(true)
+        .disabled(move || state.is_downloading.get() || state.selected_dataset.get().is_none())
+        .accessibility_label("增量更新")
+        .tooltip(
+            tooltip()
+                .placement(Placement::Bottom)
+                .child("增量更新至最新 K 线"),
+        )
+        .on_press(move |_: &LbPressEvent| on_incremental_update())
+        .child(icon_refresh(13.0));
+
     let goto_data_btn = button()
         .test_id("chart-goto-data")
         .variant(ButtonVariant::Outline)
@@ -306,9 +352,10 @@ pub fn chart_toolbar(
                 .flex_row()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .min_w(px(0.0))
-                .child(view().w(px(156.0)).flex_shrink_0().child(symbol_selector))
+                .child(watchlist_toggle)
+                .child(view().w(px(140.0)).flex_shrink_0().child(symbol_selector))
                 .child(
                     view()
                         .h(px(16.0))
@@ -328,6 +375,7 @@ pub fn chart_toolbar(
                 .child(zoom_in_btn)
                 .child(zoom_out_btn)
                 .child(reset_btn)
+                .child(incremental_btn)
                 .child(
                     view()
                         .h(px(16.0))
@@ -589,4 +637,456 @@ pub fn chart_empty_state(
                         .child("前往数据页面下载 K 线"),
                 ),
         )
+}
+
+/// Apply a sub-pane indicator selection while keeping the legacy `show_volume` flag in sync.
+pub fn apply_sub_indicator(prefs: &mut crate::settings::ChartDisplayPrefs, sub: SubIndicator) {
+    prefs.sub_indicator = sub;
+    prefs.show_volume = sub == SubIndicator::Volume;
+}
+
+/// Selector-safe `test_id` for a sub-pane indicator tab.
+pub const fn sub_indicator_test_id(sub: SubIndicator) -> &'static str {
+    match sub {
+        SubIndicator::Volume => "chart-sub-volume",
+        SubIndicator::Macd => "chart-sub-macd",
+        SubIndicator::Rsi => "chart-sub-rsi",
+        SubIndicator::None => "chart-sub-none",
+    }
+}
+
+/// Short placement hint for the active drawing tool and pending anchor state.
+pub fn drawing_hint(tool: DrawingTool, has_pending: bool) -> &'static str {
+    match (tool, has_pending) {
+        (DrawingTool::Cursor, _) => "",
+        (DrawingTool::HorizontalLine, _) => "点击画布放置水平线 · Esc 退出",
+        (DrawingTool::TrendLine, false) => "点击起点 · Esc 退出",
+        (DrawingTool::TrendLine, true) => "点击终点完成趋势线 · Esc 取消",
+        (DrawingTool::MeasureRange, false) => "点击测量起点 · Esc 退出",
+        (DrawingTool::MeasureRange, true) => "点击测量终点 · Esc 取消",
+    }
+}
+
+fn overlay_pill(
+    state: WorkspaceState,
+    test_id: &'static str,
+    label: &'static str,
+    is_on: fn(&crate::settings::ChartDisplayPrefs) -> bool,
+    toggle: fn(&mut crate::settings::ChartDisplayPrefs),
+) -> impl IntoElement {
+    button()
+        .test_id(test_id)
+        .size(UiSize::Xs)
+        .variant(move || {
+            if is_on(&state.chart_display.get()) {
+                ButtonVariant::Secondary
+            } else {
+                ButtonVariant::Ghost
+            }
+        })
+        .selected(move || is_on(&state.chart_display.get()))
+        .on_press(move |_: &LbPressEvent| state.update_chart_display(toggle))
+        .child(text(label).text_xs())
+}
+
+fn drawing_tool_icon(tool: DrawingTool) -> AnyElement {
+    match tool {
+        DrawingTool::Cursor => icon_cursor(13.0).into_element(),
+        DrawingTool::HorizontalLine => icon_hline(13.0).into_element(),
+        DrawingTool::TrendLine => icon_trendline(13.0).into_element(),
+        DrawingTool::MeasureRange => icon_ruler(13.0).into_element(),
+    }
+}
+
+/// Secondary tools row: overlay indicator pills (`MA` / `EMA` / `BOLL`) and the compact drawing
+/// toolbar (cursor, horizontal line, trendline, measure ruler, undo, clear, count badge).
+pub fn chart_tools_row(
+    state: WorkspaceState,
+    active_tool: Signal<DrawingTool>,
+    pending_anchor: Signal<Option<DrawingAnchor>>,
+    drawings: Signal<Vec<ChartDrawing>>,
+    on_undo: impl Fn() + 'static,
+    on_clear: impl Fn() + 'static,
+) -> impl IntoElement {
+    let t = theme();
+
+    let pills = view()
+        .test_id("chart-indicator-pills")
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(2.0))
+        .child(
+            view()
+                .text_color(move || t.color(semantic::MUTED_FOREGROUND))
+                .mr_1()
+                .child(crate::icons::icon_indicator(13.0)),
+        )
+        .child(overlay_pill(
+            state,
+            "chart-toggle-ma",
+            "MA",
+            |p| p.show_ma,
+            |p| p.show_ma = !p.show_ma,
+        ))
+        .child(overlay_pill(
+            state,
+            "chart-toggle-ema",
+            "EMA",
+            |p| p.show_ema,
+            |p| p.show_ema = !p.show_ema,
+        ))
+        .child(overlay_pill(
+            state,
+            "chart-toggle-boll",
+            "BOLL",
+            |p| p.show_boll,
+            |p| p.show_boll = !p.show_boll,
+        ));
+
+    let mut tools = view()
+        .test_id("chart-drawing-toolbar")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .min_w(px(0.0))
+        .gap(px(2.0));
+    for tool in DrawingTool::ALL {
+        tools = tools.child(
+            button()
+                .test_id(tool.test_id())
+                .size(UiSize::Xs)
+                .icon_only(true)
+                .variant(move || {
+                    if active_tool.get() == tool {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    }
+                })
+                .selected(move || active_tool.get() == tool)
+                .accessibility_label(tool.label())
+                .tooltip(tooltip().placement(Placement::Bottom).child(tool.tooltip()))
+                .on_press(move |_: &LbPressEvent| {
+                    pending_anchor.set(None);
+                    active_tool.set(tool);
+                })
+                .child(drawing_tool_icon(tool)),
+        );
+    }
+    tools = tools
+        .child(
+            view()
+                .h(px(14.0))
+                .mx_1()
+                .child(separator().orientation(Axis::Vertical)),
+        )
+        .child(
+            button()
+                .test_id("chart-draw-undo")
+                .variant(ButtonVariant::Ghost)
+                .size(UiSize::Xs)
+                .icon_only(true)
+                .disabled(move || {
+                    pending_anchor.get().is_none() && drawings.with(|list| list.is_empty())
+                })
+                .accessibility_label("撤销画线")
+                .tooltip(
+                    tooltip()
+                        .placement(Placement::Bottom)
+                        .child("撤销上一条画线"),
+                )
+                .on_press(move |_: &LbPressEvent| on_undo())
+                .child(icon_undo(13.0)),
+        )
+        .child(
+            button()
+                .test_id("chart-draw-clear")
+                .variant(ButtonVariant::Ghost)
+                .size(UiSize::Xs)
+                .icon_only(true)
+                .disabled(move || {
+                    pending_anchor.get().is_none() && drawings.with(|list| list.is_empty())
+                })
+                .accessibility_label("清空画线")
+                .tooltip(
+                    tooltip()
+                        .placement(Placement::Bottom)
+                        .child("清空当前标的全部画线"),
+                )
+                .on_press(move |_: &LbPressEvent| on_clear())
+                .child(icon_trash(13.0)),
+        )
+        .child(
+            badge()
+                .test_id("chart-drawing-count")
+                .variant(BadgeVariant::Outline)
+                .child(text(move || {
+                    format!("画线 {}", drawings.with(|list| list.len()))
+                })),
+        );
+
+    view()
+        .test_id("chart-tools-row")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .flex_shrink_0()
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(32.0))
+        .px_3()
+        .py_1()
+        .gap(px(6.0))
+        .bg(move || t.color(semantic::BACKGROUND))
+        .border_b(px(1.0))
+        .border_color(move || t.color(semantic::BORDER))
+        .child(pills)
+        .child(
+            view()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .min_w(px(0.0))
+                .gap(px(6.0))
+                .child(
+                    text(move || drawing_hint(active_tool.get(), pending_anchor.get().is_some()))
+                        .test_id("chart-drawing-hint")
+                        .text_xs()
+                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
+                )
+                .child(tools),
+        )
+}
+
+fn readout_item(label: String, value_color: Hsla) -> AnyElement {
+    text(label)
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(value_color)
+        .into_element()
+}
+
+/// Build the ordered `(text, color)` entries of the live indicator readout line.
+pub fn indicator_readout_entries(
+    prefs: &crate::settings::ChartDisplayPrefs,
+    readout: &IndicatorReadout,
+    palette: &IndicatorPalette,
+) -> Vec<(String, Hsla)> {
+    let mut entries = Vec::new();
+    if prefs.show_ma {
+        entries.push((
+            format!("MA7 {}", format_indicator_price(readout.ma7)),
+            palette.ma7,
+        ));
+        entries.push((
+            format!("MA25 {}", format_indicator_price(readout.ma25)),
+            palette.ma25,
+        ));
+        entries.push((
+            format!("MA99 {}", format_indicator_price(readout.ma99)),
+            palette.ma99,
+        ));
+    }
+    if prefs.show_ema {
+        entries.push((
+            format!("EMA12 {}", format_indicator_price(readout.ema12)),
+            palette.ema12,
+        ));
+        entries.push((
+            format!("EMA26 {}", format_indicator_price(readout.ema26)),
+            palette.ema26,
+        ));
+    }
+    if prefs.show_boll {
+        entries.push((
+            format!(
+                "BOLL 上 {} 中 {} 下 {}",
+                format_indicator_price(readout.boll_upper),
+                format_indicator_price(readout.boll_mid),
+                format_indicator_price(readout.boll_lower)
+            ),
+            palette.boll_upper,
+        ));
+    }
+    match prefs.effective_sub_indicator() {
+        SubIndicator::Volume => entries.push((
+            format!("VOL {}", format_optional_volume(readout.volume)),
+            palette.rsi_guide,
+        )),
+        SubIndicator::Macd => {
+            entries.push((
+                format!("DIF {}", format_macd_value(readout.macd_dif)),
+                palette.macd_dif,
+            ));
+            entries.push((
+                format!("DEA {}", format_macd_value(readout.macd_dea)),
+                palette.macd_dea,
+            ));
+            entries.push((
+                format!("MACD柱 {}", format_macd_value(readout.macd_hist)),
+                palette.rsi_guide,
+            ));
+        }
+        SubIndicator::Rsi => entries.push((
+            format!("RSI14 {}", format_rsi_value(readout.rsi14)),
+            palette.rsi,
+        )),
+        SubIndicator::None => {}
+    }
+    entries
+}
+
+/// Live indicator readout line showing hovered (or latest) MA / EMA / BOLL and active sub-pane
+/// values, colored to match the canvas overlay palette.
+pub fn chart_indicator_readout(
+    state: WorkspaceState,
+    readout: Signal<Option<IndicatorReadout>>,
+) -> impl IntoElement {
+    let t = theme();
+    view()
+        .test_id("chart-indicator-readout")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .flex_shrink_0()
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(22.0))
+        .px_3()
+        .gap(px(10.0))
+        .bg(move || t.color(semantic::BACKGROUND))
+        .child(dynamic(move || {
+            let prefs = state.chart_display.get();
+            let is_dark = color(t.color(semantic::BACKGROUND)).l < 0.5;
+            let palette = IndicatorPalette::for_mode(is_dark);
+            let Some(values) = readout.get() else {
+                return view().into_element();
+            };
+            let entries = indicator_readout_entries(&prefs, &values, &palette);
+            if entries.is_empty() {
+                return text("未启用技术指标")
+                    .text_xs()
+                    .text_color(move || t.color(semantic::MUTED_FOREGROUND))
+                    .into_element();
+            }
+            view()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.0))
+                .children(
+                    entries
+                        .into_iter()
+                        .map(|(label, value_color)| readout_item(label, value_color)),
+                )
+                .into_element()
+        }))
+}
+
+/// Bottom sub-pane indicator tabs strip (`成交量` / `MACD` / `RSI` / `隐藏`).
+pub fn chart_sub_indicator_bar(state: WorkspaceState) -> impl IntoElement {
+    let t = theme();
+    let mut tabs = view()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .min_w(px(0.0))
+        .gap(px(2.0));
+    for sub in SubIndicator::ALL {
+        tabs = tabs.child(
+            button()
+                .test_id(sub_indicator_test_id(sub))
+                .size(UiSize::Xs)
+                .variant(move || {
+                    if state.chart_display.get().effective_sub_indicator() == sub {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    }
+                })
+                .selected(move || state.chart_display.get().effective_sub_indicator() == sub)
+                .on_press(move |_: &LbPressEvent| {
+                    state.update_chart_display(|p| apply_sub_indicator(p, sub));
+                })
+                .child(text(sub.label()).text_xs()),
+        );
+    }
+
+    view()
+        .test_id("chart-sub-indicator-bar")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .flex_shrink_0()
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(30.0))
+        .px_3()
+        .gap(px(8.0))
+        .bg(move || t.color(semantic::BACKGROUND))
+        .border_t(px(1.0))
+        .border_color(move || t.color(semantic::BORDER))
+        .child(
+            text("副图")
+                .text_xs()
+                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
+        )
+        .child(tabs)
+}
+
+/// Subtle inline status for the incremental update action (`Ok` info or `Err` failure).
+pub fn chart_update_status_banner(
+    status: Signal<Option<Result<String, String>>>,
+) -> impl IntoElement {
+    let t = theme();
+    when(
+        move || status.get().is_some(),
+        move || {
+            view()
+                .test_id("chart-update-status")
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_shrink_0()
+                .w_full()
+                .px_3()
+                .py_1()
+                .gap(px(8.0))
+                .bg(move || t.color(semantic::MUTED))
+                .border_b(px(1.0))
+                .border_color(move || t.color(semantic::BORDER))
+                .child(
+                    text(move || match status.get() {
+                        Some(Ok(msg)) | Some(Err(msg)) => msg,
+                        None => String::new(),
+                    })
+                    .text_xs()
+                    .text_color(move || match status.get() {
+                        Some(Err(_)) => t.color(semantic::DESTRUCTIVE),
+                        _ => t.color(semantic::MUTED_FOREGROUND),
+                    }),
+                )
+                .child(
+                    button()
+                        .test_id("chart-update-status-dismiss")
+                        .variant(ButtonVariant::Ghost)
+                        .size(UiSize::Xs)
+                        .icon_only(true)
+                        .icon(Some(IconName::X))
+                        .accessibility_label("关闭提示")
+                        .on_press(move |_: &LbPressEvent| status.set(None)),
+                )
+        },
+    )
 }
