@@ -8,7 +8,7 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,6 +39,72 @@ class VersionRuleTests(unittest.TestCase):
         for bad in (None, "", "never", "TBD", "2026-13-01", "2026-1-1", 20261201):
             with self.subTest(raw=bad):
                 self.assertIsNone(deps.parse_review_by(bad))
+
+
+class InventoryTests(unittest.TestCase):
+    def test_inventory_reports_new_releases_immediately_without_age_wait(self):
+        with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:
+            root = Path(tmp)
+            (root / "rust-toolchain.toml").write_text(
+                '[toolchain]\nchannel = "1.100.0"\n', encoding="utf-8"
+            )
+            now = datetime(2026, 12, 13, 2, 30, 0, tzinfo=timezone.utc)
+            crate_lines = {
+                "https://index.crates.io/al/ph/alpha": "\n".join(
+                    [
+                        json.dumps({"vers": "1.2.1", "yanked": False, "pubtime": "2026-12-13T02:25:00Z"}),
+                        json.dumps({"vers": "2.0.0", "yanked": False, "pubtime": "2026-12-13T02:35:00Z"}),
+                        json.dumps({"vers": "2.1.0", "yanked": True, "pubtime": "2026-12-13T02:29:00Z"}),
+                        json.dumps({"vers": "3.0.0-rc.1", "yanked": False, "pubtime": "2026-12-13T02:29:00Z"}),
+                    ]
+                ),
+                "https://index.crates.io/be/ta/beta": json.dumps({"vers": "0.5.1", "yanked": False}),
+            }
+            rust_releases = [
+                {"tag_name": "1.100.1", "prerelease": False, "published_at": "2026-12-13T02:29:00Z"},
+                {"tag_name": "1.101.0-beta.1", "prerelease": True, "published_at": "2026-12-13T02:29:00Z"},
+            ]
+            out = io.StringIO()
+            with (
+                patch.object(deps, "direct_dependencies", return_value=[("alpha", "1.2.0"), ("beta", "0.5.0")]),
+                patch.object(deps, "fetch", side_effect=lambda url: crate_lines[url]),
+                patch.object(deps, "fetch_json", return_value=rust_releases),
+                redirect_stdout(out),
+            ):
+                code = deps.inventory(root=root, now=now)
+            self.assertEqual(code, 0)
+            output = out.getvalue()
+            self.assertIn("alpha 1.2.0 -> 1.2.1 (compatible, 0 days), 2.0.0 (breaking, 0 days)", output)
+            self.assertIn("beta 0.5.0 -> 0.5.1 (compatible)", output)
+            self.assertIn("rust (rust-toolchain.toml) 1.100.0 -> 1.100.1 (compatible, 0 days)", output)
+            self.assertNotIn("2.1.0", output)
+            self.assertNotIn("3.0.0-rc.1", output)
+            report = json.loads(output.strip().splitlines()[-1])
+            self.assertEqual(
+                report,
+                {"status": "reported", "check": "dependency-inventory", "due": 3},
+            )
+
+    def test_inventory_reports_none_when_up_to_date(self):
+        with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:
+            root = Path(tmp)
+            (root / "rust-toolchain.toml").write_text(
+                '[toolchain]\nchannel = "1.100.0"\n', encoding="utf-8"
+            )
+            now = datetime(2026, 12, 13, 2, 30, 0, tzinfo=timezone.utc)
+            out = io.StringIO()
+            with (
+                patch.object(deps, "direct_dependencies", return_value=[("alpha", "1.2.0")]),
+                patch.object(deps, "fetch", return_value=json.dumps({"vers": "1.2.0", "yanked": False})),
+                patch.object(deps, "fetch_json", return_value=[{"tag_name": "1.100.0", "prerelease": False}]),
+                redirect_stdout(out),
+            ):
+                code = deps.inventory(root=root, now=now)
+            self.assertEqual(code, 0)
+            output = out.getvalue()
+            self.assertIn("  none\n", output)
+            report = json.loads(output.strip().splitlines()[-1])
+            self.assertEqual(report["due"], 0)
 
 
 class AuditTests(unittest.TestCase):
