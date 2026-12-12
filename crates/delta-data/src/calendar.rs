@@ -202,11 +202,7 @@ pub fn is_us_equity_holiday(date: NaiveDate) -> bool {
 
     // 10. Christmas Day (Dec 25, nearest workday)
     let dec25 = NaiveDate::from_ymd_opt(year, 12, 25).unwrap();
-    if date == nearest_workday(dec25) {
-        return true;
-    }
-
-    false
+    date == nearest_workday(dec25)
 }
 
 /// If `date` is an early close session on XNYS/XNAS, returns the local ET close time
