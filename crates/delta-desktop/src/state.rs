@@ -591,6 +591,39 @@ impl WorkspaceState {
         };
 
         let handle = service.start_download(query, None);
+        self.attach_download_handle(handle, activity_id, range_label, now_ms);
+    }
+
+    /// Launch a background incremental catch-up update for an existing local dataset, wired into
+    /// the same workspace-root download tracker so Chart and Data pages share live progress,
+    /// cancellation, and automatic dataset refresh.
+    pub fn start_incremental_update(&self, key: DatasetKey) -> Result<(), String> {
+        if untracked(|| self.is_downloading.try_get()).unwrap_or(false) {
+            return Err("已有下载任务进行中，请等待完成或取消后再试。".to_string());
+        }
+
+        let Some(service) = self.market_service() else {
+            return Err("未配置本地数据目录，无法更新 K 线数据。".to_string());
+        };
+
+        let now_ms = Utc::now().timestamp_millis();
+        let base_url = untracked(|| self.okx_base_url_override.try_get()).flatten();
+        let handle = service
+            .start_incremental_update(&key, now_ms, base_url, None)
+            .map_err(|err| sanitize_ui_error(&err.to_string()))?;
+
+        let activity_id = self.alloc_activity_id();
+        self.attach_download_handle(handle, activity_id, "增量更新".to_string(), now_ms);
+        Ok(())
+    }
+
+    fn attach_download_handle(
+        &self,
+        handle: DownloadHandle,
+        activity_id: u64,
+        range_label: String,
+        now_ms: i64,
+    ) {
         let initial_snapshot = handle.snapshot();
         if initial_snapshot.state.is_terminal() {
             self.apply_download_terminal(activity_id, &range_label, initial_snapshot, now_ms);
@@ -1069,6 +1102,165 @@ mod tests {
             Some(&serde_json::json!(true))
         );
 
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    static INCR_TEST_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+    static INCR_TEST_URL: Mutex<Option<String>> = Mutex::new(None);
+
+    #[component]
+    fn IncrementalUpdateProbe() -> impl IntoElement {
+        let dir = INCR_TEST_DIR.lock().unwrap().clone();
+        let url = INCR_TEST_URL.lock().unwrap().clone();
+        let state = WorkspaceState::new("DELTA", dir, ShellLayoutConfig::default());
+        state.install_workspace_download_poller();
+        state.okx_base_url_override.set(url);
+        provide_context(state);
+
+        // Missing local dataset returns Err cleanly without setting is_downloading.
+        let missing = DatasetKey::new(
+            ExchangeId::Okx,
+            MarketType::Spot,
+            "SOL-USDT",
+            Timeframe::M15,
+        )
+        .unwrap();
+        assert!(state.start_incremental_update(missing).is_err());
+        assert!(!state.is_downloading.get_untracked());
+
+        // Existing dataset starts incremental update and rejects concurrent start while busy.
+        let existing = DatasetKey::new(
+            ExchangeId::Okx,
+            MarketType::Spot,
+            "BTC-USDT",
+            Timeframe::M15,
+        )
+        .unwrap();
+        state
+            .start_incremental_update(existing.clone())
+            .expect("incremental update starts");
+        assert!(state.is_downloading.get_untracked());
+        assert_eq!(
+            state.active_download_range_label.get_untracked(),
+            "增量更新"
+        );
+        assert!(state.start_incremental_update(existing).is_err());
+
+        view().test_id("incremental-probe").child(dynamic(move || {
+            let count = state
+                .datasets
+                .get()
+                .first()
+                .map(|d| d.candle_count)
+                .unwrap_or(0);
+            let done = !state.is_downloading.get();
+            text(format!("count={count},done={done}"))
+        }))
+    }
+
+    #[test]
+    fn workspace_state_start_incremental_update_tracks_progress_and_refreshes() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let dir = temp_dir("incremental_state");
+        let store = MarketDataStore::new(&dir);
+        let key = DatasetKey::new(
+            ExchangeId::Okx,
+            MarketType::Spot,
+            "BTC-USDT",
+            Timeframe::M15,
+        )
+        .unwrap();
+        let step = Timeframe::M15.millis();
+        let now_floor = Timeframe::M15.floor_ms(Utc::now().timestamp_millis());
+        let t0 = now_floor - 5 * step;
+        let t1 = now_floor - 4 * step;
+        let t2 = now_floor - 3 * step;
+        let t3 = now_floor - 2 * step;
+        let t4 = now_floor - step;
+
+        store
+            .merge_and_save(
+                &key,
+                &[
+                    Candle {
+                        open_time_ms: t0,
+                        open: 95000.0,
+                        high: 95200.0,
+                        low: 94900.0,
+                        close: 95100.0,
+                        volume: 10.0,
+                        quote_volume: 951000.0,
+                    },
+                    Candle {
+                        open_time_ms: t1,
+                        open: 95100.0,
+                        high: 95300.0,
+                        low: 95050.0,
+                        close: 95200.0,
+                        volume: 11.0,
+                        quote_volume: 1047200.0,
+                    },
+                    Candle {
+                        open_time_ms: t2,
+                        open: 95200.0,
+                        high: 95350.0,
+                        low: 95150.0,
+                        close: 95300.0,
+                        volume: 12.0,
+                        quote_volume: 1143600.0,
+                    },
+                ],
+                "https://www.okx.com",
+            )
+            .unwrap();
+
+        let body = format!(
+            r#"{{"code":"0","msg":"","data":[["{t4}","95450","95600","95400","95550","15.0","1433250","1433250","1"],["{t3}","95300","95500","95250","95450","14.0","1336300","1336300","1"],["{t2}","95200","95350","95150","95300","12.0","1143600","1143600","1"],["{t1}","95100","95300","95050","95200","11.0","1047200","1047200","1"],["{t0}","95000","95200","94900","95100","10.0","951000","951000","1"]]}}"#
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_c = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            while !stop_c.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut buf = [0u8; 4096];
+                        let _ = stream.read(&mut buf);
+                        let wire = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(wire.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        *INCR_TEST_DIR.lock().unwrap() = Some(dir.clone());
+        *INCR_TEST_URL.lock().unwrap() = Some(base_url);
+
+        let mut app = Headless::start(EngineConfig::new(Root::of::<IncrementalUpdateProbe>()))
+            .expect("headless NSH engine starts");
+        app.wait_for("text:count=5,done=true")
+            .expect("incremental update finishes and refreshes datasets");
+
+        *INCR_TEST_DIR.lock().unwrap() = None;
+        *INCR_TEST_URL.lock().unwrap() = None;
+        stop.store(true, Ordering::SeqCst);
+        let _ = server.join();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

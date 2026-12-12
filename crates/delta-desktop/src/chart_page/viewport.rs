@@ -7,6 +7,9 @@ use chrono::{Datelike, TimeZone, Timelike, Utc};
 use delta_app::market_data::{Candle, Timeframe};
 use nsh_core::geometry::{Points, Size};
 
+use crate::chart_page::indicators::IndicatorCache;
+use crate::settings::{ChartDisplayPrefs, SubIndicator};
+
 pub const MIN_VISIBLE_BARS: f64 = 15.0;
 pub const MAX_VISIBLE_BARS: f64 = 360.0;
 pub const DEFAULT_VISIBLE_BARS: f64 = 100.0;
@@ -16,13 +19,14 @@ pub const Y_AXIS_WIDTH: f32 = 76.0;
 pub const X_AXIS_HEIGHT: f32 = 26.0;
 pub const PLOT_TOP_PADDING: f32 = 8.0;
 pub const VOLUME_RATIO: f32 = 0.18;
+pub const OSCILLATOR_RATIO: f32 = 0.22;
 pub const VOLUME_GAP: f32 = 4.0;
 
 const MIN_CANVAS_WIDTH: f32 = 120.0;
 const MIN_CANVAS_HEIGHT: f32 = 80.0;
 
-/// Pixel geometry partitioning the K-line canvas into price pane, optional volume strip,
-/// right price Y-axis, and bottom time X-axis.
+/// Pixel geometry partitioning the K-line canvas into price pane, optional sub-indicator pane
+/// (Volume / MACD / RSI), right price Y-axis, and bottom time X-axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartLayout {
     pub total_size: Size<Points>,
@@ -32,6 +36,7 @@ pub struct ChartLayout {
     pub plot_height: f32,
     pub volume_top: f32,
     pub volume_height: f32,
+    pub sub_indicator: SubIndicator,
     pub x_axis_top: f32,
     pub x_axis_height: f32,
     pub y_axis_left: f32,
@@ -39,9 +44,22 @@ pub struct ChartLayout {
 }
 
 impl ChartLayout {
-    /// Compute chart sub-regions for `canvas_size`. Returns `None` when the canvas is too small
-    /// to paint a legible candlestick plot.
+    /// Compute chart sub-regions for `canvas_size` using the legacy `show_volume` boolean.
     pub fn compute(canvas_size: Size<Points>, show_volume: bool) -> Option<Self> {
+        let sub = if show_volume {
+            SubIndicator::Volume
+        } else {
+            SubIndicator::None
+        };
+        Self::compute_for_sub_indicator(canvas_size, sub)
+    }
+
+    /// Compute chart sub-regions for `canvas_size` and the active [`SubIndicator`].
+    /// Returns `None` when the canvas is too small to paint a legible candlestick plot.
+    pub fn compute_for_sub_indicator(
+        canvas_size: Size<Points>,
+        sub_indicator: SubIndicator,
+    ) -> Option<Self> {
         let width = canvas_size.width.0;
         let height = canvas_size.height.0;
         if !width.is_finite()
@@ -61,13 +79,32 @@ impl ChartLayout {
         let x_axis_top = (height - x_axis_height).max(plot_top + 24.0);
         let content_height = (x_axis_top - plot_top).max(24.0);
 
-        let (plot_height, volume_top, volume_height) = if show_volume && content_height >= 120.0 {
-            let vol_h = (content_height * VOLUME_RATIO).clamp(28.0, content_height * 0.28);
-            let price_h = (content_height - vol_h - VOLUME_GAP).max(40.0);
-            let vol_top = plot_top + price_h + VOLUME_GAP;
-            (price_h, vol_top, (x_axis_top - vol_top).max(0.0))
-        } else {
-            (content_height, x_axis_top, 0.0)
+        let (plot_height, volume_top, volume_height, resolved_sub) = match sub_indicator {
+            SubIndicator::None => (content_height, x_axis_top, 0.0, SubIndicator::None),
+            SubIndicator::Volume if content_height >= 120.0 => {
+                let vol_h = (content_height * VOLUME_RATIO).clamp(28.0, content_height * 0.28);
+                let price_h = (content_height - vol_h - VOLUME_GAP).max(40.0);
+                let vol_top = plot_top + price_h + VOLUME_GAP;
+                (
+                    price_h,
+                    vol_top,
+                    (x_axis_top - vol_top).max(0.0),
+                    SubIndicator::Volume,
+                )
+            }
+            SubIndicator::Macd | SubIndicator::Rsi if content_height >= 120.0 => {
+                let sub_h = (content_height * OSCILLATOR_RATIO)
+                    .clamp(48.0, (content_height * 0.32).max(48.0));
+                let price_h = (content_height - sub_h - VOLUME_GAP).max(48.0);
+                let sub_top = plot_top + price_h + VOLUME_GAP;
+                (
+                    price_h,
+                    sub_top,
+                    (x_axis_top - sub_top).max(0.0),
+                    sub_indicator,
+                )
+            }
+            _ => (content_height, x_axis_top, 0.0, SubIndicator::None),
         };
 
         Some(Self {
@@ -78,6 +115,7 @@ impl ChartLayout {
             plot_height,
             volume_top,
             volume_height,
+            sub_indicator: resolved_sub,
             x_axis_top,
             x_axis_height,
             y_axis_left,
@@ -89,12 +127,35 @@ impl ChartLayout {
         self.plot_top + self.plot_height
     }
 
+    pub fn sub_pane_top(&self) -> f32 {
+        self.volume_top
+    }
+
+    pub fn sub_pane_height(&self) -> f32 {
+        self.volume_height
+    }
+
+    pub fn sub_pane_bottom(&self) -> f32 {
+        self.volume_top + self.volume_height
+    }
+
+    pub fn has_sub_pane(&self) -> bool {
+        self.sub_indicator != SubIndicator::None && self.volume_height > 4.0
+    }
+
     pub fn contains_plot_x(&self, x: f32) -> bool {
         x >= self.plot_left && x < self.y_axis_left
     }
 
     pub fn contains_price_point(&self, x: f32, y: f32) -> bool {
         self.contains_plot_x(x) && y >= self.plot_top && y <= self.plot_bottom()
+    }
+
+    pub fn contains_sub_pane_point(&self, x: f32, y: f32) -> bool {
+        self.has_sub_pane()
+            && self.contains_plot_x(x)
+            && y >= self.sub_pane_top()
+            && y <= self.sub_pane_bottom()
     }
 
     pub fn contains_chart_point(&self, x: f32, y: f32) -> bool {
@@ -284,6 +345,51 @@ impl ChartViewport {
         (lo, max_high + pad)
     }
 
+    /// Compute padded `(min_price, max_price)` bounds for the currently visible candles,
+    /// optionally expanding to encompass visible Bollinger Band envelopes when enabled so
+    /// renderer and pointer-click price conversions share identical Y-axis scaling.
+    pub fn effective_price_bounds(
+        &self,
+        candles: &[Candle],
+        prefs: &ChartDisplayPrefs,
+        indicators: Option<&IndicatorCache>,
+    ) -> (f64, f64) {
+        let range = self.visible_slice(candles.len());
+        if range.is_empty() {
+            return (0.0, 1.0);
+        }
+
+        let mut min_low = f64::INFINITY;
+        let mut max_high = f64::NEG_INFINITY;
+        for candle in &candles[range.clone()] {
+            if candle.low.is_finite() && candle.low < min_low {
+                min_low = candle.low;
+            }
+            if candle.high.is_finite() && candle.high > max_high {
+                max_high = candle.high;
+            }
+        }
+
+        if prefs.show_boll {
+            if let Some(cache) = indicators {
+                for idx in range {
+                    if let Some(lo) = cache.boll.lower.get(idx).copied().flatten() {
+                        if lo.is_finite() && lo < min_low {
+                            min_low = lo;
+                        }
+                    }
+                    if let Some(hi) = cache.boll.upper.get(idx).copied().flatten() {
+                        if hi.is_finite() && hi > max_high {
+                            max_high = hi;
+                        }
+                    }
+                }
+            }
+        }
+
+        pad_price_bounds(min_low, max_high)
+    }
+
     /// Width in points of one bar slot.
     pub fn bar_pitch(&self, plot_width: f32) -> f32 {
         if plot_width <= 0.0 || self.visible_bars <= 0.0 {
@@ -294,15 +400,35 @@ impl ChartViewport {
 
     /// Plot-local horizontal center X coordinate of bar `idx`.
     pub fn bar_center_x(&self, idx: usize, plot_width: f32) -> f32 {
-        (((idx as f64 + 0.5) - self.start_idx) / self.visible_bars * plot_width as f64) as f32
+        self.logical_bar_center_x(idx as f64, plot_width)
+    }
+
+    /// Plot-local horizontal center X coordinate for a continuous logical bar index
+    /// (supports interpolated and right-margin timestamps for persistent drawings).
+    pub fn logical_bar_center_x(&self, logical_idx: f64, plot_width: f32) -> f32 {
+        (((logical_idx + 0.5) - self.start_idx) / self.visible_bars * plot_width as f64) as f32
+    }
+
+    /// Map a plot-local X coordinate back to a continuous logical bar index.
+    pub fn x_to_logical_index(&self, x: f32, plot_width: f32) -> Option<f64> {
+        if !x.is_finite()
+            || !plot_width.is_finite()
+            || plot_width <= 0.0
+            || self.visible_bars <= 0.0
+            || x < 0.0
+            || x > plot_width
+        {
+            return None;
+        }
+        Some((x as f64 / plot_width as f64) * self.visible_bars + self.start_idx)
     }
 
     /// Map a plot-local X coordinate back to a valid bar index in `0..total`.
     pub fn x_to_bar_index(&self, x: f32, plot_width: f32, total: usize) -> Option<usize> {
-        if total == 0 || !x.is_finite() || plot_width <= 0.0 || x < 0.0 || x > plot_width {
+        if total == 0 {
             return None;
         }
-        let logical = (x as f64 / plot_width as f64) * self.visible_bars + self.start_idx;
+        let logical = self.x_to_logical_index(x, plot_width)?;
         let raw = logical.floor() as isize;
         if raw >= 0 && (raw as usize) < total {
             Some(raw as usize)
@@ -310,6 +436,37 @@ impl ChartViewport {
             None
         }
     }
+}
+
+fn pad_price_bounds(min_low: f64, max_high: f64) -> (f64, f64) {
+    if !min_low.is_finite() || !max_high.is_finite() {
+        return (0.0, 1.0);
+    }
+
+    let span = max_high - min_low;
+    let flat_eps = max_high.abs().max(1.0) * 1e-9;
+    if span <= flat_eps {
+        let pad = if min_low.abs() > 0.0 {
+            (min_low.abs() * 0.01).max(1e-6)
+        } else {
+            1.0
+        };
+        let lo = if min_low >= 0.0 {
+            (min_low - pad).max(0.0)
+        } else {
+            min_low - pad
+        };
+        let hi = max_high + pad;
+        return if hi > lo { (lo, hi) } else { (lo, lo + 1.0) };
+    }
+
+    let pad = span * 0.08;
+    let lo = if min_low >= 0.0 {
+        (min_low - pad).max(0.0)
+    } else {
+        min_low - pad
+    };
+    (lo, max_high + pad)
 }
 
 /// Convert a price to canvas Y coordinate (`max_price` at `plot_top`, `min_price` at bottom).
