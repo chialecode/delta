@@ -170,6 +170,26 @@ pub(crate) fn is_active() -> bool {
     TRAY_ACTIVE.load(Ordering::SeqCst)
 }
 
+#[cfg(test)]
+pub(crate) struct TrayActiveTestGuard;
+
+#[cfg(test)]
+impl Drop for TrayActiveTestGuard {
+    fn drop(&mut self) {
+        TRAY_ACTIVE.store(false, Ordering::SeqCst);
+        HIDDEN_IN_TRAY.store(false, Ordering::SeqCst);
+        FORCE_EXIT.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn activate_for_test() -> TrayActiveTestGuard {
+    FORCE_EXIT.store(false, Ordering::SeqCst);
+    HIDDEN_IN_TRAY.store(false, Ordering::SeqCst);
+    TRAY_ACTIVE.store(true, Ordering::SeqCst);
+    TrayActiveTestGuard
+}
+
 pub(crate) fn is_hidden_in_tray() -> bool {
     HIDDEN_IN_TRAY.load(Ordering::SeqCst)
 }

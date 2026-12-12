@@ -1,0 +1,656 @@
+//! Pure-Rust K-line download and local persistence service shared across UI, CLI, and future AI.
+
+pub mod okx;
+pub mod service;
+pub mod store;
+pub mod types;
+
+pub use okx::{validate_base_url, OKX_DEFAULT_BASE_URL};
+pub use service::{DownloadHandle, MarketDataService};
+pub use store::{
+    MarketDataStore, DATASET_CANDLES_FILE, DATASET_META_FILE, DATASET_SCHEMA_VERSION,
+    MARKET_DATA_DIR_NAME,
+};
+pub use types::{
+    normalize_and_validate_symbol, validate_time_range, Candle, DatasetKey, DatasetSummary,
+    DateRangePreset, DownloadProgress, DownloadState, ExchangeId, InstrumentInfo, KlineQuery,
+    MarketDataError, MarketType, Timeframe,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Datelike, TimeZone, Utc};
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    fn temp_data_dir(tag: &str) -> PathBuf {
+        let dir = std::env::var_os("DELTA_TEST_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!(
+                "delta_market_data_{tag}_{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    struct MockHttpResponse {
+        status: &'static str,
+        headers: Vec<(&'static str, String)>,
+        body: String,
+    }
+
+    impl MockHttpResponse {
+        fn ok_json(body: String) -> Self {
+            Self {
+                status: "200 OK",
+                headers: vec![("Content-Type", "application/json".into())],
+                body,
+            }
+        }
+    }
+
+    struct LoopbackMockServer {
+        base_url: String,
+        stop: Arc<AtomicBool>,
+        requests: Arc<Mutex<Vec<String>>>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl LoopbackMockServer {
+        fn start<F>(handler: F) -> Self
+        where
+            F: Fn(&str, usize) -> MockHttpResponse + Send + Sync + 'static,
+        {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            listener.set_nonblocking(true).unwrap();
+            let base_url = format!("http://{}", listener.local_addr().unwrap());
+            let stop = Arc::new(AtomicBool::new(false));
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let stop_c = Arc::clone(&stop);
+            let reqs_c = Arc::clone(&requests);
+            let count = Arc::new(AtomicUsize::new(0));
+            let thread = std::thread::spawn(move || {
+                while !stop_c.load(Ordering::SeqCst) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_nonblocking(false);
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                            let mut buf = [0u8; 4096];
+                            let n = stream.read(&mut buf).unwrap_or(0);
+                            if n == 0 {
+                                continue;
+                            }
+                            let req_text = String::from_utf8_lossy(&buf[..n]);
+                            let first_line = req_text.lines().next().unwrap_or_default();
+                            let target = first_line
+                                .split_whitespace()
+                                .nth(1)
+                                .unwrap_or_default()
+                                .to_string();
+                            reqs_c.lock().unwrap().push(target.clone());
+                            let idx = count.fetch_add(1, Ordering::SeqCst);
+                            let resp = handler(&target, idx);
+                            let mut wire = format!(
+                                "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                                resp.status,
+                                resp.body.len()
+                            );
+                            for (k, v) in resp.headers {
+                                wire.push_str(&format!("{k}: {v}\r\n"));
+                            }
+                            wire.push_str("\r\n");
+                            wire.push_str(&resp.body);
+                            let _ = stream.write_all(wire.as_bytes());
+                            let _ = stream.flush();
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            Self {
+                base_url,
+                stop,
+                requests,
+                thread: Some(thread),
+            }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for LoopbackMockServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+
+    fn parse_query_params(target: &str) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        if let Some((_, qs)) = target.split_once('?') {
+            for pair in qs.split('&') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    out.insert(k.to_string(), v.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    fn okx_row(
+        ts_ms: i64,
+        open: f64,
+        vol: &str,
+        vol_ccy: &str,
+        vol_quote: &str,
+        confirm: &str,
+    ) -> String {
+        format!(
+            r#"["{ts_ms}","{open}","{}","{}","{}","{vol}","{vol_ccy}","{vol_quote}","{confirm}"]"#,
+            open + 10.0,
+            open - 5.0,
+            open + 4.0
+        )
+    }
+
+    #[test]
+    fn timeframe_alignment_and_okx_utc_bar_mapping() {
+        assert_eq!(Timeframe::D1.okx_bar(), "1Dutc");
+        assert_eq!(Timeframe::W1.okx_bar(), "1Wutc");
+        assert_eq!(Timeframe::M15.okx_bar(), "15m");
+        assert_eq!(Timeframe::H4.okx_bar(), "4H");
+
+        // Monday 2025-01-06 00:00:00 UTC
+        let mon = Utc.with_ymd_and_hms(2025, 1, 6, 0, 0, 0).unwrap();
+        assert_eq!(mon.weekday(), chrono::Weekday::Mon);
+        let mon_ms = mon.timestamp_millis();
+        assert!(Timeframe::W1.is_aligned(mon_ms));
+        assert_eq!(Timeframe::W1.floor_ms(mon_ms), mon_ms);
+
+        // Thursday 2025-01-09 12:30:00 UTC floors to Monday 2025-01-06 00:00:00 UTC
+        let thu = Utc.with_ymd_and_hms(2025, 1, 9, 12, 30, 0).unwrap();
+        let thu_ms = thu.timestamp_millis();
+        assert!(!Timeframe::W1.is_aligned(thu_ms));
+        assert_eq!(Timeframe::W1.floor_ms(thu_ms), mon_ms);
+
+        // Epoch Thursday 1970-01-01 is NOT weekly-aligned (floors to Monday 1969-12-29)
+        assert!(!Timeframe::W1.is_aligned(0));
+        assert!(Timeframe::D1.is_aligned(0));
+    }
+
+    #[test]
+    fn okx_multipage_candles_to_history_handoff_and_unconfirmed_head() {
+        let dir = temp_data_dir("okx_handoff");
+        let service = MarketDataService::new(&dir);
+
+        let now_ms = Utc::now().timestamp_millis();
+        let step = Timeframe::M15.millis();
+        let end_ms = Timeframe::M15.floor_ms(now_ms);
+        let start_ms = end_ms - 5 * step;
+
+        // 5 candles: newest (end - 1*step) is unconfirmed ("0") so it must be excluded without
+        // stalling backward pagination! Older 4 candles span `candles` -> `history-candles`.
+        let ts4 = end_ms - step;
+        let ts3 = end_ms - 2 * step;
+        let ts2 = end_ms - 3 * step;
+        let ts1 = end_ms - 4 * step;
+        let ts0 = end_ms - 5 * step;
+
+        let server = LoopbackMockServer::start(move |target, _| {
+            let params = parse_query_params(target);
+            let after: i64 = params.get("after").and_then(|v| v.parse().ok()).unwrap();
+            assert_eq!(params.get("instId").map(String::as_str), Some("BTC-USDT"));
+            assert_eq!(params.get("bar").map(String::as_str), Some("15m"));
+
+            if target.starts_with("/api/v5/market/candles?") {
+                if after >= end_ms {
+                    // Page 1 from `candles`: unconfirmed head + 1 confirmed bar.
+                    let body = format!(
+                        r#"{{"code":"0","msg":"","data":[{},{}]}}"#,
+                        okx_row(ts4, 95000.0, "10.5", "997500", "997500", "0"),
+                        okx_row(ts3, 94900.0, "12.0", "1138800", "1138800", "1"),
+                    );
+                    MockHttpResponse::ok_json(body)
+                } else {
+                    // Simulate `candles` retention edge: return empty so client switches to `history-candles`.
+                    MockHttpResponse::ok_json(r#"{"code":"0","msg":"","data":[]}"#.into())
+                }
+            } else if target.starts_with("/api/v5/market/history-candles?") {
+                if after == ts3 {
+                    let body = format!(
+                        r#"{{"code":"0","msg":"","data":[{},{}]}}"#,
+                        okx_row(ts2, 94800.0, "8.0", "758400", "758400", "1"),
+                        okx_row(ts1, 94700.0, "9.0", "852300", "852300", "1"),
+                    );
+                    MockHttpResponse::ok_json(body)
+                } else if after == ts1 {
+                    let body = format!(
+                        r#"{{"code":"0","msg":"","data":[{}]}}"#,
+                        okx_row(ts0, 94600.0, "7.0", "662200", "662200", "1"),
+                    );
+                    MockHttpResponse::ok_json(body)
+                } else {
+                    MockHttpResponse::ok_json(r#"{"code":"0","msg":"","data":[]}"#.into())
+                }
+            } else {
+                MockHttpResponse {
+                    status: "404 Not Found",
+                    headers: vec![],
+                    body: "not found".into(),
+                }
+            }
+        });
+
+        let query = KlineQuery {
+            exchange: ExchangeId::Okx,
+            market_type: MarketType::Spot,
+            symbol: "btc-usdt".into(),
+            timeframe: Timeframe::M15,
+            start_ms,
+            end_ms,
+            include_unconfirmed: false,
+            base_url_override: Some(server.base_url.clone()),
+        };
+
+        let updates = Arc::new(AtomicUsize::new(0));
+        let updates_c = Arc::clone(&updates);
+        let handle = service.start_download(
+            query,
+            Some(Arc::new(move || {
+                updates_c.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        let summary = handle.wait().expect("download succeeds");
+
+        assert_eq!(summary.candle_count, 4);
+        assert_eq!(summary.first_open_time_ms, ts0);
+        assert_eq!(summary.last_open_time_ms, ts3);
+        assert!(updates.load(Ordering::SeqCst) >= 3);
+
+        let reqs = server.requests();
+        assert!(reqs
+            .iter()
+            .any(|r| r.starts_with("/api/v5/market/candles?")));
+        assert!(reqs
+            .iter()
+            .any(|r| r.starts_with("/api/v5/market/history-candles?")));
+
+        // Verify ascending order & inclusive range load.
+        let all = service
+            .store()
+            .load_candles(&summary.key, None, None)
+            .unwrap();
+        assert_eq!(all.len(), 4);
+        assert_eq!(
+            all.iter().map(|c| c.open_time_ms).collect::<Vec<_>>(),
+            vec![ts0, ts1, ts2, ts3]
+        );
+        assert_eq!(all[3].volume, 12.0);
+        assert_eq!(all[3].quote_volume, 1_138_800.0);
+
+        let slice = service
+            .store()
+            .load_candles(&summary.key, Some(ts1), Some(ts2))
+            .unwrap();
+        assert_eq!(slice.len(), 2);
+        assert_eq!(slice[0].open_time_ms, ts1);
+        assert_eq!(slice[1].open_time_ms, ts2);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn okx_swap_volume_mapping_utc_daily_bar_and_retries_429_and_50011() {
+        let dir = temp_data_dir("okx_retry_swap");
+        let service = MarketDataService::new(&dir);
+
+        let d0 = Utc
+            .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let d1 = Utc
+            .with_ymd_and_hms(2025, 1, 2, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let end_ms = Utc
+            .with_ymd_and_hms(2025, 1, 3, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+
+        let server = LoopbackMockServer::start(move |target, idx| {
+            let params = parse_query_params(target);
+            assert_eq!(
+                params.get("instId").map(String::as_str),
+                Some("BTC-USDT-SWAP")
+            );
+            assert_eq!(params.get("bar").map(String::as_str), Some("1Dutc"));
+            // Historical range (>1400 bars old or past cutoff) goes straight to history-candles.
+            match idx {
+                0 => MockHttpResponse {
+                    status: "429 Too Many Requests",
+                    headers: vec![("Retry-After", "1".into())],
+                    body: "rate limited".into(),
+                },
+                1 => MockHttpResponse::ok_json(
+                    r#"{"code":"50011","msg":"Rate limit reached","data":[]}"#.into(),
+                ),
+                _ => {
+                    // For SWAP: row[5]=contracts("1000"), row[6]=base volCcy("10.25"), row[7]=quote("970000")
+                    let body = format!(
+                        r#"{{"code":"0","msg":"","data":[{},{}]}}"#,
+                        okx_row(d1, 95000.0, "1000", "10.25", "970000", "1"),
+                        okx_row(d0, 94000.0, "800", "8.5", "799000", "1"),
+                    );
+                    MockHttpResponse::ok_json(body)
+                }
+            }
+        });
+
+        let query = KlineQuery {
+            exchange: ExchangeId::Okx,
+            market_type: MarketType::Swap,
+            symbol: "BTC-USDT-SWAP".into(),
+            timeframe: Timeframe::D1,
+            start_ms: d0,
+            end_ms,
+            include_unconfirmed: false,
+            base_url_override: Some(server.base_url.clone()),
+        };
+
+        let cancel = AtomicBool::new(false);
+        let summary = service
+            .download_blocking(&query, &cancel, |_| {})
+            .expect("retries succeed");
+        assert_eq!(summary.candle_count, 2);
+        assert!(server.requests().len() >= 3);
+
+        let candles = service
+            .store()
+            .load_candles(&summary.key, None, None)
+            .unwrap();
+        assert_eq!(candles[0].volume, 8.5);
+        assert_eq!(candles[0].quote_volume, 799_000.0);
+        assert_eq!(candles[1].volume, 10.25);
+        assert_eq!(candles[1].quote_volume, 970_000.0);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mid_download_cancellation_aborts_promptly_and_writes_nothing() {
+        let dir = temp_data_dir("okx_cancel");
+        let service = MarketDataService::new(&dir);
+
+        let step = Timeframe::H1.millis();
+        let d0 = Utc
+            .with_ymd_and_hms(2025, 2, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let end_ms = d0 + 4 * step;
+        let release = Arc::new(AtomicBool::new(false));
+        let release_c = Arc::clone(&release);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_thread = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                // Hold the socket open without responding until test releases it.
+                while !release_c.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        });
+
+        let query = KlineQuery {
+            exchange: ExchangeId::Okx,
+            market_type: MarketType::Spot,
+            symbol: "ETH-USDT".into(),
+            timeframe: Timeframe::H1,
+            start_ms: d0,
+            end_ms,
+            include_unconfirmed: false,
+            base_url_override: Some(base_url),
+        };
+
+        let handle = service.start_download(query, None);
+        std::thread::sleep(Duration::from_millis(40));
+        handle.cancel();
+        let err = handle.wait().unwrap_err();
+        assert_eq!(err, MarketDataError::Cancelled);
+        assert_eq!(handle.snapshot().state, DownloadState::Cancelled);
+        assert!(service.store().list_datasets().unwrap().is_empty());
+
+        release.store(true, Ordering::SeqCst);
+        let _ = server_thread.join();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn incremental_merge_dedup_list_delete_and_security_guards() {
+        let dir = temp_data_dir("store_ops");
+        let store = MarketDataStore::new(&dir);
+        let key = DatasetKey::new(
+            ExchangeId::Okx,
+            MarketType::Spot,
+            "SOL-USDT",
+            Timeframe::M15,
+        )
+        .unwrap();
+        let step = Timeframe::M15.millis();
+        let t0 = 1_735_689_600_000i64;
+
+        let batch1 = vec![
+            Candle {
+                open_time_ms: t0 + step,
+                open: 190.0,
+                high: 195.0,
+                low: 189.0,
+                close: 192.0,
+                volume: 50.0,
+                quote_volume: 9600.0,
+            },
+            Candle {
+                open_time_ms: t0,
+                open: 188.0,
+                high: 191.0,
+                low: 187.0,
+                close: 190.0,
+                volume: 40.0,
+                quote_volume: 7600.0,
+            },
+        ];
+        let s1 = store
+            .merge_and_save(&key, &batch1, "https://www.okx.com")
+            .unwrap();
+        assert_eq!(s1.candle_count, 2);
+        assert_eq!(s1.first_open_time_ms, t0);
+        assert_eq!(s1.last_open_time_ms, t0 + step);
+
+        // Incremental merge overlaps `t0 + step` with updated close and adds `t0 + 2*step`.
+        let batch2 = vec![
+            Candle {
+                open_time_ms: t0 + step,
+                open: 190.0,
+                high: 196.0,
+                low: 189.0,
+                close: 194.5,
+                volume: 55.0,
+                quote_volume: 10697.5,
+            },
+            Candle {
+                open_time_ms: t0 + 2 * step,
+                open: 194.5,
+                high: 198.0,
+                low: 193.0,
+                close: 197.0,
+                volume: 60.0,
+                quote_volume: 11820.0,
+            },
+        ];
+        let s2 = store
+            .merge_and_save(&key, &batch2, "https://www.okx.com")
+            .unwrap();
+        assert_eq!(s2.candle_count, 3);
+        assert_eq!(s2.last_open_time_ms, t0 + 2 * step);
+
+        let loaded = store.load_candles(&key, None, None).unwrap();
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded[1].close, 194.5);
+
+        let listed = store.list_datasets().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].key, key);
+        assert_eq!(store.get_summary(&key).unwrap().unwrap().candle_count, 3);
+
+        // No temporary files left behind.
+        let leaf = store.dataset_dir(&key).unwrap();
+        let tmps: Vec<_> = fs::read_dir(&leaf)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(tmps.is_empty());
+
+        // Delete dataset cleans up files and returns false on second delete.
+        assert!(store.delete_dataset(&key).unwrap());
+        assert!(!store.delete_dataset(&key).unwrap());
+        assert!(store.list_datasets().unwrap().is_empty());
+        assert!(store.load_candles(&key, None, None).unwrap().is_empty());
+
+        // Invalid symbols (path traversal, ADS, missing hyphen, reserved names) rejected.
+        for bad in ["../BTC-USDT", "BTC:USDT", "BTCUSDT", "CON", "BTC--USDT", ""] {
+            assert!(
+                normalize_and_validate_symbol(bad).is_err(),
+                "expected reject for '{bad}'"
+            );
+        }
+
+        // Channel isolation rejects release `%LOCALAPPDATA%/delta` from source/dev builds.
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let release_store = MarketDataStore::new(PathBuf::from(local).join("delta"));
+            let err = release_store
+                .merge_and_save(&key, &batch1, "https://www.okx.com")
+                .unwrap_err();
+            assert!(matches!(err, MarketDataError::ChannelIsolation(_)));
+        }
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn okx_instruments_fetch_and_curated_defaults() {
+        let dir = temp_data_dir("okx_instruments");
+        let service = MarketDataService::new(&dir);
+
+        let curated_spot =
+            MarketDataService::curated_instruments(ExchangeId::Okx, MarketType::Spot);
+        assert!(curated_spot.iter().any(|i| i.symbol == "BTC-USDT"));
+        let curated_swap =
+            MarketDataService::curated_instruments(ExchangeId::Okx, MarketType::Swap);
+        assert!(curated_swap.iter().any(|i| i.symbol == "BTC-USDT-SWAP"));
+
+        let server = LoopbackMockServer::start(|target, _| {
+            assert!(target.starts_with("/api/v5/public/instruments?instType=SWAP"));
+            MockHttpResponse::ok_json(
+                r#"{"code":"0","msg":"","data":[
+                    {"instId":"DOGE-USDT-SWAP","baseCcy":"","quoteCcy":"","uly":"DOGE-USDT","state":"live"},
+                    {"instId":"BTC-USDT-SWAP","baseCcy":"","quoteCcy":"","uly":"BTC-USDT","state":"live"},
+                    {"instId":"OLD-USDT-SWAP","baseCcy":"","quoteCcy":"","uly":"OLD-USDT","state":"suspend"}
+                ]}"#
+                .into(),
+            )
+        });
+
+        let instruments = service
+            .fetch_instruments_blocking(ExchangeId::Okx, MarketType::Swap, Some(&server.base_url))
+            .unwrap();
+        assert_eq!(instruments.len(), 2);
+        assert_eq!(instruments[0].symbol, "BTC-USDT-SWAP");
+        assert_eq!(instruments[0].base_ccy, "BTC");
+        assert_eq!(instruments[0].quote_ccy, "USDT");
+        assert_eq!(instruments[1].symbol, "DOGE-USDT-SWAP");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn okx_weekly_utc_bar_stall_guard_and_error_sanitization() {
+        let dir = temp_data_dir("okx_edge");
+        let service = MarketDataService::new(&dir);
+
+        // Weekly Monday 2025-01-06 00:00:00 UTC -> verifies `bar=1Wutc` and stall guard.
+        let mon0 = Utc
+            .with_ymd_and_hms(2025, 1, 6, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let mon1 = mon0 + Timeframe::W1.millis();
+        let mon2 = mon1 + Timeframe::W1.millis();
+
+        // Server returns a candle with timestamp >= after (stalled cursor).
+        let stalled_server = LoopbackMockServer::start(move |target, _| {
+            let params = parse_query_params(target);
+            assert_eq!(params.get("bar").map(String::as_str), Some("1Wutc"));
+            let body = format!(
+                r#"{{"code":"0","msg":"","data":[{}]}}"#,
+                okx_row(mon2, 95000.0, "5.0", "475000", "475000", "1"),
+            );
+            MockHttpResponse::ok_json(body)
+        });
+
+        let query = KlineQuery {
+            exchange: ExchangeId::Okx,
+            market_type: MarketType::Spot,
+            symbol: "BTC-USDT".into(),
+            timeframe: Timeframe::W1,
+            start_ms: mon0,
+            end_ms: mon2,
+            include_unconfirmed: false,
+            base_url_override: Some(stalled_server.base_url.clone()),
+        };
+        let cancel = AtomicBool::new(false);
+        let err = service
+            .download_blocking(&query, &cancel, |_| {})
+            .unwrap_err();
+        assert!(matches!(err, MarketDataError::PaginationStalled(_)));
+
+        // Control characters in OKX API errors must be stripped (D-25).
+        let err_server = LoopbackMockServer::start(|_, _| {
+            MockHttpResponse::ok_json(
+                r#"{"code":"51000","msg":"bad\u001b[31mparam\u0007","data":[]}"#.into(),
+            )
+        });
+        let query_err = KlineQuery {
+            base_url_override: Some(err_server.base_url.clone()),
+            ..query
+        };
+        let api_err = service
+            .download_blocking(&query_err, &cancel, |_| {})
+            .unwrap_err();
+        assert!(!api_err.to_string().contains('\x1b'));
+        assert!(!api_err.to_string().contains('\x07'));
+
+        // Remote plain HTTP base URL must be rejected.
+        assert!(validate_base_url("http://www.okx.com").is_err());
+        assert!(validate_base_url("https://www.okx.com").is_ok());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
