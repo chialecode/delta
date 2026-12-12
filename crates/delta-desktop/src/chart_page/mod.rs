@@ -43,7 +43,7 @@ use crate::settings::{
 };
 use crate::state::{
     format_bytes, format_price, format_utc_timestamp, format_volume, ChartReadoutSnapshot,
-    WorkspaceState,
+    DownloadOutcome, WorkspaceState,
 };
 
 const DEFAULT_CANVAS_WIDTH: f32 = 960.0;
@@ -163,6 +163,7 @@ pub fn ChartPage() -> impl IntoElement {
     let drawings: Signal<Vec<ChartDrawing>> = signal(Vec::new());
     let active_tool: Signal<DrawingTool> = signal(DrawingTool::Cursor);
     let pending_anchor: Signal<Option<DrawingAnchor>> = signal(None);
+    let pending_update: Signal<Option<DatasetKey>> = signal(None);
     let update_status: Signal<Option<Result<String, String>>> = signal(None);
     let watchlist_query: Signal<String> = signal(String::new());
     let watchlist_filter: Signal<WatchlistMarketFilter> = signal(WatchlistMarketFilter::All);
@@ -198,6 +199,9 @@ pub fn ChartPage() -> impl IntoElement {
 
         if switched_dataset {
             pending_anchor.set(None);
+            if pending_update.get_untracked().is_none() {
+                update_status.set(None);
+            }
             let loaded_drawings = match key {
                 Some(ref k) => load_dataset_drawings(state, k).unwrap_or_else(|err| {
                     update_status.set(Some(Err(format!("读取画线失败：{err}"))));
@@ -239,6 +243,42 @@ pub fn ChartPage() -> impl IntoElement {
                 reset_empty(None, None);
                 missing_tf_notice.set(None);
             }
+        }
+    });
+
+    // Surface terminal outcomes for incremental updates initiated from ChartPage so the banner
+    // transitions cleanly out of "正在增量更新…" on completion, cancellation, or failure.
+    effect(move || {
+        let outcome = state.last_download_outcome.get();
+        let expected_key = pending_update.get();
+        let (Some(expected_key), Some(outcome)) = (expected_key, outcome) else {
+            return;
+        };
+        match outcome {
+            DownloadOutcome::Success { summary, .. } if summary.key == expected_key => {
+                update_status.set(Some(Ok(format!(
+                    "已增量更新 {} {}（当前共 {} 根 K 线）",
+                    summary.key.symbol,
+                    summary.key.timeframe.as_str(),
+                    summary.candle_count
+                ))));
+                pending_update.set(None);
+            }
+            DownloadOutcome::Failed {
+                key, code, message, ..
+            } if key == expected_key => {
+                update_status.set(Some(Err(format!("增量更新失败（{code}）：{message}"))));
+                pending_update.set(None);
+            }
+            DownloadOutcome::Cancelled { key, .. } if key == expected_key => {
+                update_status.set(Some(Err(format!(
+                    "已取消增量更新 {} {}",
+                    key.symbol,
+                    key.timeframe.as_str()
+                ))));
+                pending_update.set(None);
+            }
+            _ => {}
         }
     });
 
@@ -305,11 +345,14 @@ pub fn ChartPage() -> impl IntoElement {
             return;
         };
         match state.start_incremental_update(key.clone()) {
-            Ok(()) => update_status.set(Some(Ok(format!(
-                "正在增量更新 {} {} 至最新 K 线…",
-                key.symbol,
-                key.timeframe.display_label()
-            )))),
+            Ok(()) => {
+                update_status.set(Some(Ok(format!(
+                    "正在增量更新 {} {} 至最新 K 线…",
+                    key.symbol,
+                    key.timeframe.display_label()
+                ))));
+                pending_update.set(Some(key));
+            }
             Err(msg) => update_status.set(Some(Err(format!("增量更新失败：{msg}")))),
         }
     };

@@ -194,7 +194,9 @@ pub fn render_kpi_strip(workspace: WorkspaceState, ui: DataPageUi) -> impl IntoE
             view()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
+                .min_w(px(0.0))
                 .gap(px(8.0))
                 .child(
                     view().w(px(180.0)).child(
@@ -376,7 +378,7 @@ fn render_dataset_row(
         key.clone(),
         key.clone(),
     );
-    let scheme = workspace.chart_display.get_untracked().candle_colors;
+    let scheme = workspace.chart_display.get().candle_colors;
     let change_color = trend_color(scheme, ds.change_pct, t.color(semantic::FOREGROUND));
     let muted = move || t.color(semantic::MUTED_FOREGROUND);
     let cell = |w: f32, child: AnyElement| view().w(px(w)).flex_shrink_0().child(child);

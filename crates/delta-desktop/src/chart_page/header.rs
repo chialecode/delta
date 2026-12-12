@@ -1065,7 +1065,10 @@ pub fn chart_update_status_banner(
                 .gap(px(8.0))
                 .bg(move || t.color(semantic::MUTED))
                 .border_b(px(1.0))
-                .border_color(move || t.color(semantic::BORDER))
+                .border_color(move || match status.get() {
+                    Some(Err(_)) => t.color(semantic::DESTRUCTIVE),
+                    _ => t.color(semantic::BORDER),
+                })
                 .child(
                     text(move || match status.get() {
                         Some(Ok(msg)) | Some(Err(msg)) => msg,

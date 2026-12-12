@@ -1474,11 +1474,18 @@ fn headless_incremental_update_fetches_and_merges_latest_candles() {
     )
     .unwrap();
 
+    let key_1h =
+        DatasetKey::new(ExchangeId::Okx, MarketType::Spot, "BTC-USDT", Timeframe::H1).unwrap();
+
     let now_ms = Utc::now().timestamp_millis();
     let step = Timeframe::M15.millis();
     let latest_closed = Timeframe::M15.floor_ms(now_ms) - step;
     let seed_count = 40usize;
     let seed_start = latest_closed - (seed_count as i64 + 1) * step;
+    let seeded_1h = sample_candles(20, seed_start, Timeframe::H1, 61_500.0);
+    store
+        .merge_and_save(&key_1h, &seeded_1h, "https://www.okx.com")
+        .unwrap();
     let seeded = sample_candles(seed_count, seed_start, Timeframe::M15, 62_000.0);
     store
         .merge_and_save(&key, &seeded, "https://www.okx.com")
@@ -1552,14 +1559,121 @@ fn headless_incremental_update_fetches_and_merges_latest_candles() {
     });
     app.wait_for("id:chart-incremental-update")
         .expect("incremental update button mounts");
+    if observed().selected.as_ref() != Some(&key) {
+        app.press("id:chart-tf-15m")
+            .expect("select 15m dataset before incremental update");
+    }
     assert_eq!(observed().readout_total_count, 40);
 
     app.press("id:chart-incremental-update")
         .expect("trigger incremental update");
     app.wait_for("label:/共 42 根/")
         .expect("chart reloads with 2 newly merged candles");
+    app.wait_for("text:/已增量更新 BTC-USDT 15m（当前共 42 根 K 线）/")
+        .expect("update status banner transitions to completion message");
+    assert_eq!(app.screen().count("id:chart-update-status"), Ok(1));
+    assert!(
+        !app.screen().shows("正在增量更新"),
+        "status banner must not stay stuck on in-progress notice"
+    );
     assert_eq!(observed().readout_total_count, 42);
     assert_eq!(store.load_candles(&key, None, None).unwrap().len(), 42);
+
+    // Switching dataset clears the stale completed status banner cleanly.
+    app.press("id:chart-tf-1h")
+        .expect("switch to 1h dataset after update completes");
+    app.wait_for_gone("id:chart-update-status", Duration::from_secs(2))
+        .expect("stale update status banner clears on dataset switch");
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = server.join();
+    *TEST_HARNESS_BASE_URL.lock().unwrap() = None;
+    *TEST_HARNESS_CONFIG.lock().unwrap() = None;
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn headless_incremental_update_http_error_surfaces_failure_banner() {
+    let _guard = TEST_HARNESS_LOCK.lock().unwrap();
+    let dir = temp_dir("incremental_update_http_err");
+    let store = MarketDataStore::new(&dir);
+    let key = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+
+    let now_ms = Utc::now().timestamp_millis();
+    let step = Timeframe::M15.millis();
+    let latest_closed = Timeframe::M15.floor_ms(now_ms) - step;
+    let seed_count = 40usize;
+    let seed_start = latest_closed - (seed_count as i64 + 1) * step;
+    let seeded = sample_candles(seed_count, seed_start, Timeframe::M15, 62_000.0);
+    store
+        .merge_and_save(&key, &seeded, "https://www.okx.com")
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind failing mock OKX server");
+    listener.set_nonblocking(true).expect("set nonblocking");
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_c = Arc::clone(&stop);
+    let server = std::thread::spawn(move || {
+        while !stop_c.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
+                    let body = "upstream gateway exploded";
+                    let wire = format!(
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(wire.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    *TEST_HARNESS_BASE_URL.lock().unwrap() = Some(base_url);
+    let mut app = start_desktop_headless(HarnessConfig {
+        data_dir: Some(dir.clone()),
+        show_right_tool: None,
+    });
+    app.wait_for("id:chart-incremental-update")
+        .expect("incremental update button mounts");
+    assert_eq!(observed().readout_total_count, 40);
+
+    app.press("id:chart-incremental-update")
+        .expect("trigger failing incremental update");
+    app.wait_for("text:/增量更新失败（/")
+        .expect("HTTP 500 surfaces failure message in chart-update-status");
+    assert_eq!(app.screen().count("id:chart-update-status"), Ok(1));
+    assert!(
+        !app.screen().shows("正在增量更新"),
+        "status banner must transition out of in-progress notice on HTTP 500"
+    );
+    assert_eq!(observed().readout_total_count, 40);
+    assert_eq!(store.load_candles(&key, None, None).unwrap().len(), 40);
+
+    app.press("id:chart-update-status-dismiss")
+        .expect("dismiss error banner");
+    app.wait_for_gone("id:chart-update-status", Duration::from_secs(2))
+        .expect("error banner dismisses cleanly");
     assert_eq!(count_visible_windows_for_current_process(), 0);
 
     stop.store(true, Ordering::SeqCst);

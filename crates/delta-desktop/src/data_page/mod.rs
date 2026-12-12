@@ -161,7 +161,12 @@ pub fn DataPage() -> impl IntoElement {
         if let Some(DownloadOutcome::Success { summary, .. }) =
             workspace.last_download_outcome.get()
         {
-            let _ = ui.inspected.try_set(Some(summary.key));
+            if workspace
+                .datasets
+                .with_untracked(|ds| ds.iter().any(|d| d.key == summary.key))
+            {
+                let _ = ui.inspected.try_set(Some(summary.key));
+            }
         }
     });
 
