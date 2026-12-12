@@ -135,8 +135,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "决策与待处理入口",
-      "reviewed": "2026-12-08",
-      "basis": "D-01～D-43 与 ADR-0001～0004 索引（标注 ADR-0003 已由 ADR-0004 替代）"
+      "reviewed": "2026-12-13",
+      "basis": "D-01～D-44 与 ADR-0001～0004 索引（标注 ADR-0003 已由 ADR-0004 替代）"
     },
     {
       "path": "docs/decisions/confirmed-decisions.md",
@@ -144,8 +144,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "已确认决定与设计默认值",
-      "reviewed": "2026-12-08",
-      "basis": "D-01～D-43 用户确认决定与 A-01～A-08 可逆默认值；2026-12-08 新增 D-43 纯 Rust NSH 干净外壳重建与 2 项宽松许可白名单扩展"
+      "reviewed": "2026-12-13",
+      "basis": "D-01～D-44 用户确认决定与 A-01～A-08 可逆默认值；2026-12-13 新增 D-44 取消上游依赖 7 天等待并改 Dependabot 为每日检查"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -315,8 +315,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "分支与提交、DCO、远端授权、main 保护与仓库设置镜像",
-      "reviewed": "2026-12-06",
-      "basis": "D-27、D-38、D-40、D-41；2026-12-06 同步 pre-push --base origin/main、ci.yml 步骤级范围与滚动缓存、release.yml Option A"
+      "reviewed": "2026-12-13",
+      "basis": "D-27、D-38、D-40、D-41、D-44；2026-12-13 同步 Dependabot 取消上游发布等待期并改为每日检查"
     },
     {
       "path": "docs/dev-rules/local-files-and-references.md",
@@ -333,8 +333,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "验证与交付门禁",
-      "reviewed": "2026-12-08",
-      "basis": "D-43：当前生效 M3 安装/更新与 NSH 无头/隐藏窗口静音门禁、15 项许可核查与 65 需求/33 AC 校验说明"
+      "reviewed": "2026-12-13",
+      "basis": "D-43、D-44：当前生效 M3 安装/更新与 NSH 无头/隐藏窗口静音门禁、15 项许可核查、65 需求/33 AC 校验，以及取消依赖盘点上游发布等待期"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
