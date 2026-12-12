@@ -39,13 +39,14 @@ pub(crate) fn execute_kline_command(
 
     match action {
         "download" => cmd_download(&service, tail),
+        "update" => cmd_update(&service, tail),
         "list" => cmd_list(&service, tail),
         "read" => cmd_read(&service, tail),
         "delete" => cmd_delete(&service, tail),
         "symbols" => cmd_symbols(&service, tail),
         _ => Err(ErrorEnvelope::new(
             "invalid_subcommand",
-            "expected 'kline download|list|read|delete|symbols'",
+            "expected 'kline download|update|list|read|delete|symbols'",
             false,
         )),
     }
@@ -187,6 +188,46 @@ fn cmd_download(service: &MarketDataService, args: &[String]) -> Result<Value, E
 
     Ok(serde_json::json!({
         "status": "downloaded",
+        "summary": summary,
+    }))
+}
+
+fn cmd_update(service: &MarketDataService, args: &[String]) -> Result<Value, ErrorEnvelope> {
+    let flags = ParsedFlags::parse(
+        "kline update",
+        args,
+        FlagSpec {
+            value_flags: &[
+                "--symbol",
+                "--market",
+                "--timeframe",
+                "--exchange",
+                "--base-url",
+            ],
+            ..Default::default()
+        },
+    )?;
+
+    let symbol = flags.required("kline update", "--symbol")?;
+    let exchange = parse_exchange(flags.one("--exchange"))?;
+    let market_type = parse_market(flags.one("--market"))?;
+    let timeframe = parse_timeframe(flags.one("--timeframe"))?;
+    let key =
+        DatasetKey::new(exchange, market_type, symbol, timeframe).map_err(ErrorEnvelope::from)?;
+    let now_ms = Utc::now().timestamp_millis();
+    let cancel = AtomicBool::new(false);
+    let summary = service
+        .update_incremental_blocking(
+            &key,
+            now_ms,
+            flags.one("--base-url").map(str::to_string),
+            &cancel,
+            |_| {},
+        )
+        .map_err(ErrorEnvelope::from)?;
+
+    Ok(serde_json::json!({
+        "status": "updated",
         "summary": summary,
     }))
 }
@@ -469,6 +510,91 @@ mod tests {
 
         stop.store(true, Ordering::SeqCst);
         let _ = server.join();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kline_cli_incremental_update_roundtrip_and_missing_dataset_error() {
+        let dir = temp_dir("update_roundtrip");
+        let step = Timeframe::M15.millis();
+        let now_floor = Timeframe::M15.floor_ms(Utc::now().timestamp_millis());
+        let t0 = now_floor - 5 * step;
+        let t1 = now_floor - 4 * step;
+        let t2 = now_floor - 3 * step;
+        let t3 = now_floor - 2 * step;
+        let t4 = now_floor - step;
+
+        // Updating a dataset that does not exist locally must return MARKET_DATA_INVALID_INPUT.
+        let missing_err = execute_kline_command(
+            &s(&["update", "--symbol", "BTC-USDT", "--timeframe", "15m"]),
+            None,
+            Some(&dir),
+        )
+        .unwrap_err();
+        assert_eq!(missing_err.code, "MARKET_DATA_INVALID_INPUT");
+
+        // Initial download of [t0, t1, t2].
+        let init_end = t2 + step;
+        let init_body = format!(
+            r#"{{"code":"0","msg":"","data":[["{t2}","94200","94300","94150","94250","12.0","1131000","1131000","1"],["{t1}","94100","94220","94050","94200","11.0","1036200","1036200","1"],["{t0}","94000","94120","93950","94100","10.0","941000","941000","1"]]}}"#
+        );
+        let (init_url, init_stop, init_server) = start_okx_mock(init_body);
+        let downloaded = execute_kline_command(
+            &s(&[
+                "download",
+                "--symbol",
+                "BTC-USDT",
+                "--market",
+                "spot",
+                "--timeframe",
+                "15m",
+                "--start",
+                &t0.to_string(),
+                "--end",
+                &init_end.to_string(),
+                "--base-url",
+                &init_url,
+            ]),
+            None,
+            Some(&dir),
+        )
+        .unwrap();
+        assert_eq!(downloaded["summary"]["candle_count"], 3);
+        init_stop.store(true, Ordering::SeqCst);
+        let _ = init_server.join();
+
+        // Incremental update fetches overlap [t0..=t2] + new [t3, t4].
+        let update_body = format!(
+            r#"{{"code":"0","msg":"","data":[["{t4}","94400","94550","94380","94500","15.0","1417500","1417500","1"],["{t3}","94250","94420","94220","94400","14.0","1321600","1321600","1"],["{t2}","94200","94300","94150","94250","12.0","1131000","1131000","1"],["{t1}","94100","94220","94050","94200","11.0","1036200","1036200","1"],["{t0}","94000","94120","93950","94100","10.0","941000","941000","1"]]}}"#
+        );
+        let (upd_url, upd_stop, upd_server) = start_okx_mock(update_body);
+        let updated = execute_kline_command(
+            &s(&[
+                "update",
+                "--symbol",
+                "BTC-USDT",
+                "--market",
+                "spot",
+                "--timeframe",
+                "15m",
+                "--exchange",
+                "okx",
+                "--base-url",
+                &upd_url,
+            ]),
+            None,
+            Some(&dir),
+        )
+        .unwrap();
+        assert_eq!(updated["status"], "updated");
+        assert_eq!(updated["summary"]["candle_count"], 5);
+        assert_eq!(updated["summary"]["first_open_time_ms"], t0);
+        assert_eq!(updated["summary"]["last_open_time_ms"], t4);
+        assert_eq!(updated["summary"]["latest_close"], 94500.0);
+        assert_eq!(updated["summary"]["prev_close"], 94400.0);
+
+        upd_stop.store(true, Ordering::SeqCst);
+        let _ = upd_server.join();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

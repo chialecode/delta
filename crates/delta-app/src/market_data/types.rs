@@ -56,6 +56,8 @@ pub enum MarketDataError {
     Io(String),
     #[error("no candles available for {0}")]
     EmptyDataset(String),
+    #[error("{0}")]
+    InvalidInput(String),
 }
 
 impl MarketDataError {
@@ -74,6 +76,7 @@ impl MarketDataError {
             Self::Cancelled => "MARKET_DATA_CANCELLED",
             Self::Io(_) => "MARKET_DATA_IO",
             Self::EmptyDataset(_) => "MARKET_DATA_EMPTY",
+            Self::InvalidInput(_) => "MARKET_DATA_INVALID_INPUT",
         }
     }
 
@@ -88,7 +91,8 @@ impl MarketDataError {
             | Self::UnsafeLink(_)
             | Self::Parse(_)
             | Self::Io(_)
-            | Self::EmptyDataset(_) => false,
+            | Self::EmptyDataset(_)
+            | Self::InvalidInput(_) => false,
         }
     }
 
@@ -531,7 +535,7 @@ pub struct InstrumentInfo {
     pub quote_ccy: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatasetSummary {
     pub key: DatasetKey,
     pub candle_count: usize,
@@ -540,6 +544,257 @@ pub struct DatasetSummary {
     pub updated_at_ms: i64,
     pub file_size_bytes: u64,
     pub source_endpoint: String,
+    #[serde(default)]
+    pub latest_close: Option<f64>,
+    #[serde(default)]
+    pub prev_close: Option<f64>,
+    #[serde(default)]
+    pub change_pct: Option<f64>,
+}
+
+pub const DEFAULT_DRAWING_COLOR: &str = "#3B82F6";
+pub const DEFAULT_DRAWING_LINE_WIDTH: f32 = 1.5;
+pub const DEFAULT_DRAWING_OPACITY_PCT: u8 = 100;
+pub const MIN_DRAWING_OPACITY_PCT: u8 = 10;
+pub const MAX_DRAWING_OPACITY_PCT: u8 = 100;
+
+fn default_drawing_color() -> String {
+    DEFAULT_DRAWING_COLOR.to_string()
+}
+
+fn default_drawing_line_width() -> f32 {
+    DEFAULT_DRAWING_LINE_WIDTH
+}
+
+fn default_drawing_opacity() -> u8 {
+    DEFAULT_DRAWING_OPACITY_PCT
+}
+
+fn is_valid_hex_color(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix('#') else {
+        return false;
+    };
+    (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Stroke dash pattern for persisted chart drawings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingLineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+    DashDot,
+    DashDotDot,
+}
+
+impl DrawingLineStyle {
+    pub const ALL: [DrawingLineStyle; 5] = [
+        Self::Solid,
+        Self::Dashed,
+        Self::Dotted,
+        Self::DashDot,
+        Self::DashDotDot,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Dashed => "dashed",
+            Self::Dotted => "dotted",
+            Self::DashDot => "dash_dot",
+            Self::DashDotDot => "dash_dot_dot",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "实线",
+            Self::Dashed => "虚线",
+            Self::Dotted => "点线",
+            Self::DashDot => "点划线",
+            Self::DashDotDot => "双点划线",
+        }
+    }
+}
+
+/// Visual appearance, lock state, and cross-timeframe sync settings for a [`ChartDrawing`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrawingStyle {
+    #[serde(default = "default_drawing_color")]
+    pub color: String,
+    #[serde(default = "default_drawing_line_width")]
+    pub line_width: f32,
+    #[serde(default)]
+    pub line_style: DrawingLineStyle,
+    #[serde(default = "default_drawing_opacity")]
+    pub opacity_pct: u8,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub sync_all_timeframes: bool,
+}
+
+impl Default for DrawingStyle {
+    fn default() -> Self {
+        Self {
+            color: default_drawing_color(),
+            line_width: default_drawing_line_width(),
+            line_style: DrawingLineStyle::default(),
+            opacity_pct: default_drawing_opacity(),
+            locked: false,
+            sync_all_timeframes: false,
+        }
+    }
+}
+
+impl DrawingStyle {
+    /// Normalized alpha factor in `0.10..=1.00` derived from `opacity_pct`.
+    pub fn opacity_alpha(&self) -> f32 {
+        (f32::from(
+            self.opacity_pct
+                .clamp(MIN_DRAWING_OPACITY_PCT, MAX_DRAWING_OPACITY_PCT),
+        ) / 100.0)
+            .clamp(0.1, 1.0)
+    }
+
+    pub fn validate(&self) -> Result<(), MarketDataError> {
+        if !is_valid_hex_color(&self.color) {
+            return Err(MarketDataError::InvalidInput(format!(
+                "drawing color must be #RGB or #RRGGBB hex: '{}'",
+                self.color
+            )));
+        }
+        if !self.line_width.is_finite() || !(0.5..=8.0).contains(&self.line_width) {
+            return Err(MarketDataError::InvalidInput(format!(
+                "drawing line_width must be finite and within 0.5..=8.0: {}",
+                self.line_width
+            )));
+        }
+        if !(MIN_DRAWING_OPACITY_PCT..=MAX_DRAWING_OPACITY_PCT).contains(&self.opacity_pct) {
+            return Err(MarketDataError::InvalidInput(format!(
+                "drawing opacity_pct must be within {MIN_DRAWING_OPACITY_PCT}..={MAX_DRAWING_OPACITY_PCT}: {}",
+                self.opacity_pct
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// User-drawn technical annotations persisted per dataset in `<dataset_dir>/drawings.json`
+/// or shared across all timeframes of a symbol in `<symbol_dir>/synced_drawings.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChartDrawing {
+    HorizontalLine {
+        id: String,
+        price: f64,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        style: DrawingStyle,
+    },
+    TrendLine {
+        id: String,
+        start_time_ms: i64,
+        start_price: f64,
+        end_time_ms: i64,
+        end_price: f64,
+        #[serde(default)]
+        style: DrawingStyle,
+    },
+    MeasureRange {
+        id: String,
+        start_time_ms: i64,
+        start_price: f64,
+        end_time_ms: i64,
+        end_price: f64,
+        #[serde(default)]
+        style: DrawingStyle,
+    },
+}
+
+impl ChartDrawing {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::HorizontalLine { id, .. }
+            | Self::TrendLine { id, .. }
+            | Self::MeasureRange { id, .. } => id.as_str(),
+        }
+    }
+
+    pub fn style(&self) -> &DrawingStyle {
+        match self {
+            Self::HorizontalLine { style, .. }
+            | Self::TrendLine { style, .. }
+            | Self::MeasureRange { style, .. } => style,
+        }
+    }
+
+    pub fn style_mut(&mut self) -> &mut DrawingStyle {
+        match self {
+            Self::HorizontalLine { style, .. }
+            | Self::TrendLine { style, .. }
+            | Self::MeasureRange { style, .. } => style,
+        }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.style().locked
+    }
+
+    pub fn is_synced(&self) -> bool {
+        self.style().sync_all_timeframes
+    }
+
+    pub fn validate(&self) -> Result<(), MarketDataError> {
+        if self.id().trim().is_empty() {
+            return Err(MarketDataError::InvalidInput(
+                "drawing id must not be empty".into(),
+            ));
+        }
+        self.style().validate()?;
+        match self {
+            Self::HorizontalLine { price, .. } => {
+                if !price.is_finite() || *price <= 0.0 {
+                    return Err(MarketDataError::InvalidInput(
+                        "drawing price must be finite and positive".into(),
+                    ));
+                }
+            }
+            Self::TrendLine {
+                start_time_ms,
+                start_price,
+                end_time_ms,
+                end_price,
+                ..
+            }
+            | Self::MeasureRange {
+                start_time_ms,
+                start_price,
+                end_time_ms,
+                end_price,
+                ..
+            } => {
+                if *start_time_ms <= 0 || *end_time_ms <= 0 {
+                    return Err(MarketDataError::InvalidInput(
+                        "drawing timestamps must be positive UTC milliseconds".into(),
+                    ));
+                }
+                if !start_price.is_finite()
+                    || *start_price <= 0.0
+                    || !end_price.is_finite()
+                    || *end_price <= 0.0
+                {
+                    return Err(MarketDataError::InvalidInput(
+                        "drawing prices must be finite and positive".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -581,6 +836,29 @@ impl KlineQuery {
         })
     }
 
+    pub fn incremental_from(
+        summary: &DatasetSummary,
+        now_ms: i64,
+        base_url_override: Option<String>,
+    ) -> Result<Self, MarketDataError> {
+        let symbol = normalize_and_validate_symbol(&summary.key.symbol)?;
+        let step = summary.key.timeframe.millis();
+        let overlap = step.saturating_mul(2);
+        let start_ms = summary.last_open_time_ms.saturating_sub(overlap).max(0);
+        let end_ms = now_ms.max(start_ms.saturating_add(step));
+        validate_time_range(start_ms, end_ms)?;
+        Ok(Self {
+            exchange: summary.key.exchange,
+            market_type: summary.key.market_type,
+            symbol,
+            timeframe: summary.key.timeframe,
+            start_ms,
+            end_ms,
+            include_unconfirmed: false,
+            base_url_override,
+        })
+    }
+
     pub fn validate(&self) -> Result<DatasetKey, MarketDataError> {
         let key = DatasetKey::new(
             self.exchange,
@@ -599,7 +877,7 @@ impl KlineQuery {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DownloadState {
     Pending,

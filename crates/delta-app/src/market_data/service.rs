@@ -264,6 +264,38 @@ impl MarketDataService {
         handle
     }
 
+    /// Start an asynchronous incremental catch-up update for an existing local dataset, fetching
+    /// from a 2-bar overlap before the stored `last_open_time_ms` up to `now_ms`.
+    pub fn start_incremental_update(
+        &self,
+        key: &DatasetKey,
+        now_ms: i64,
+        base_url_override: Option<String>,
+        on_update: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<DownloadHandle, MarketDataError> {
+        let summary = self.store.get_summary(key)?.ok_or_else(|| {
+            MarketDataError::InvalidInput("本地不存在该数据集，请先完整下载".into())
+        })?;
+        let query = KlineQuery::incremental_from(&summary, now_ms, base_url_override)?;
+        Ok(self.start_download(query, on_update))
+    }
+
+    /// Synchronously run an incremental catch-up update for an existing local dataset.
+    pub fn update_incremental_blocking(
+        &self,
+        key: &DatasetKey,
+        now_ms: i64,
+        base_url_override: Option<String>,
+        cancel: &AtomicBool,
+        on_progress: impl FnMut(&DownloadProgress),
+    ) -> Result<DatasetSummary, MarketDataError> {
+        let summary = self.store.get_summary(key)?.ok_or_else(|| {
+            MarketDataError::InvalidInput("本地不存在该数据集，请先完整下载".into())
+        })?;
+        let query = KlineQuery::incremental_from(&summary, now_ms, base_url_override)?;
+        self.download_blocking(&query, cancel, on_progress)
+    }
+
     /// Synchronously download, validate, deduplicate, merge, and atomically persist K-lines.
     /// Shared core used by both `start_download` and `delta-cli kline download`.
     pub fn download_blocking<F>(
