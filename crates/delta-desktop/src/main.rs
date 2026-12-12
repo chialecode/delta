@@ -22,9 +22,8 @@ fn attach_parent_console_for_text_flags() {
     let text_flag = std::env::args().skip(1).any(|a| {
         matches!(
             a.as_str(),
-            "--help" | "-h" | "--version" | "-V" | "--build-info" | "--restore-args"
-        ) || a.ends_with("-ui-smoke")
-            || a.ends_with("-ui-bench")
+            "--help" | "-h" | "--version" | "-V" | "--build-info" | "--restore-args" | "--ui-smoke"
+        )
     });
     if !text_flag {
         return;

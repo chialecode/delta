@@ -4,7 +4,7 @@
     {
       "id": "FR-BASE-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/interaction-and-workflows.md"
@@ -13,16 +13,13 @@
         "AC-01",
         "AC-27"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-BASE-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/interaction-and-workflows.md"
@@ -31,16 +28,13 @@
         "AC-04",
         "AC-27"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-DATA-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/integration-contracts.md"
@@ -49,16 +43,13 @@
         "AC-01",
         "AC-09"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-DATA-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/integration-contracts.md"
@@ -67,16 +58,13 @@
         "AC-01",
         "AC-03"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-DATA-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/integration-contracts.md"
@@ -85,16 +73,13 @@
         "AC-06",
         "AC-21"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-DATA-04",
       "stage": "M4",
-      "status": "in-progress",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/integration-contracts.md"
@@ -102,15 +87,13 @@
       "acceptance": [
         "AC-17"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md"
-      ],
-      "implementation_scope": "M1 data/ledger/CLI subset only; full requirement and M2 UI/AI integration are not accepted"
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-DATA-05",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/integration-contracts.md"
@@ -119,16 +102,13 @@
         "AC-04",
         "AC-06"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-MKT-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/interaction-and-workflows.md",
         "docs/design/financial-engine.md"
@@ -138,16 +118,13 @@
         "AC-21",
         "AC-26"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-MKT-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/interaction-and-workflows.md",
         "docs/design/financial-engine.md"
@@ -156,17 +133,13 @@
         "AC-11",
         "AC-21"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1/M2 pure-Rust SMA/EMA/MACD/RSI with warmup handling and M4 TrainingDataPort SQL-truncated visible_until + PIT split-adjusted indicator slice verified with future sentinels (M4-K01, M4-A-01)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-MKT-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/interaction-and-workflows.md",
         "docs/design/financial-engine.md"
@@ -174,15 +147,13 @@
       "acceptance": [
         "AC-08"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-MKT-04",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/interaction-and-workflows.md",
         "docs/design/financial-engine.md"
@@ -191,11 +162,8 @@
         "AC-06",
         "AC-21"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-MKT-05",
@@ -208,7 +176,9 @@
       "acceptance": [
         "AC-08",
         "AC-11"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-MKT-06",
@@ -220,12 +190,14 @@
       ],
       "acceptance": [
         "AC-29"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -236,16 +208,13 @@
         "AC-04",
         "AC-05"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -254,16 +223,13 @@
         "AC-06",
         "AC-22"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -272,16 +238,13 @@
         "AC-02",
         "AC-22"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-04",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -290,16 +253,13 @@
         "AC-04",
         "AC-22"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-05",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -308,16 +268,13 @@
         "AC-06",
         "AC-07"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-06",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -326,16 +283,13 @@
         "AC-02",
         "AC-07"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-07",
       "stage": "M4",
-      "status": "in-progress",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -344,15 +298,13 @@
         "AC-07",
         "AC-18"
       ],
-      "implementation_scope": "M1 data/ledger/CLI subset only; full requirement and M2 UI/AI integration are not accepted",
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md"
-      ]
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild).",
+      "evidence": []
     },
     {
       "id": "FR-LED-08",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -360,11 +312,8 @@
       "acceptance": [
         "AC-05"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-LED-09",
@@ -376,12 +325,14 @@
       ],
       "acceptance": [
         "AC-18"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-JRN-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/interaction-and-workflows.md"
@@ -390,15 +341,13 @@
         "AC-08",
         "AC-09"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-JRN-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/interaction-and-workflows.md"
@@ -406,15 +355,13 @@
       "acceptance": [
         "AC-08"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-JRN-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/interaction-and-workflows.md"
@@ -422,15 +369,13 @@
       "acceptance": [
         "AC-08"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-JRN-04",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/interaction-and-workflows.md"
@@ -439,10 +384,8 @@
         "AC-08",
         "AC-09"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-JRN-05",
@@ -454,12 +397,14 @@
       ],
       "acceptance": [
         "AC-28"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-01",
       "stage": "M4",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md",
@@ -469,15 +414,13 @@
         "AC-11",
         "AC-15"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M4 v1.0: SQL-truncated training data port (delta-data::m4_schema::query_run_visible_final_bars / query_next_training_step_bar / query_training_visible_corporate_actions, delta-app::training::TrainingDataPort), PIT split adjustment (delta-core::sim::derive_point_in_time_split_adjusted_bars), SHA-256 deterministic candidate-pool sampling with pre-start redraws, and hidden-mode DTO scrubbing across desktop, CLI and AI until explicit post-finish reveal (M4-K01, M4-A-01..03, M4-A-16, M4-A-18; H-05 manual check not-run)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-02",
       "stage": "M4",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/interaction-and-workflows.md",
@@ -488,15 +431,13 @@
         "AC-13",
         "AC-23"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M4 v1.0: pure Decimal spot long-only matching engine delta-core::sim (m4-sim-1) supporting Market, Limit, StopMarket, OCO and entry orders with AttachedBracket (DAY/GTC), t+1 open eligibility, fixed O->L->H->C path with ambiguous-fill counting, 1.10x market buy cash buffer, shared OCO reservation, INSUFFICIENT_FUNDS / INSUFFICIENT_POSITION / whole-order INSUFFICIENT_FUNDS_AT_FILL rejections, tick/lot nearest-valid hints, pre-open split adjustment & corporate_action_split cancellation, and ex-date cash dividend credit (M4-A-03..06, M4-A-15, M4-A-16)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-03",
       "stage": "M4",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md"
@@ -506,15 +447,13 @@
         "AC-13",
         "AC-15"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M4 v1.0: composable FeeProfileVersion and settle_order_fees (notional rate, per-unit, fixed per-order, per-order min/max settled once at order end across partial fills, quote or received_asset fee currency, HalfUp/HalfEven/Up/Down rounding, PerFill/PerOrder tier, independent directional slippage and half-spread), immutable SQLite/Rust version freezing on run start, and 3 explicit scenario-assumption built-ins (zero_cost, us_equity_per_share_example, crypto_rate_example; Futu/OKX presets deferred in LOOP-06) (M4-A-04, M4-A-07, M4-A-08)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-04",
       "stage": "M4",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/financial-engine.md",
@@ -526,15 +465,13 @@
         "AC-15",
         "AC-20"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M4 v1.0: Schema 5 migration with pre-migration consistency backup (before-schema-4-*), 8 simulation/training tables isolated from real ledger (ledger_revision unchanged), single-savepoint commit_simulation_step_atomic, Initial/Periodic20/Pause/Finish checkpoints, subprocess crash_mid_advance recovery, 3-way bit-for-bit state_hash deterministic replay (Scratch / FromCheckpoint / second process), tamper detection marking runs damaged, child retry runs (parent_run_id), backup/restore, simulation export and delete preview (M4-K02, M4-A-02, M4-A-08..11, M4-A-18)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-05",
       "stage": "M4",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/interaction-and-workflows.md"
@@ -544,15 +481,13 @@
         "AC-18",
         "AC-23"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M4 v1.0: pure Decimal training report delta-core::sim_report (m4-report-1) computing return, realized/unrealized PnL, total fees, close-to-close equity curve & max drawdown, exposure, closed trade group win rate (zero-PnL separated), profit factor & payoff ratio (explicit NoClosedTrades/NoLosses/NoWins states), expectancy with sample count, post-entry/pre-exit path-bounded MAE/MFE, PlanExecutionSummary, identical-cost Buy-and-Hold benchmark and structured SampleLimitations across UI and CLI (M4-A-12, M4-A-15; H-05 manual check not-run)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-06",
       "stage": "M4",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/interaction-and-workflows.md",
@@ -562,15 +497,13 @@
         "AC-14",
         "AC-19"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M4 v1.0: in-session training_note recording with or without orders, post-finish archive to journal labelled 来自模拟训练 (real ledger untouched), separate user self-evaluation, post-finish-only ScopeTarget::TrainingRun read-only AI gateway (5 training.* tools) with openable SIM-ORD-*/SIM-FILL-*/TRN-NOTE-* citations, fabricated-citation & financial-number verification across both protocols on loopback SSE, prompt-injection defense and offline resilience (M4-A-13, M4-A-14, M4-A-16; real model M4-L-01 awaits optional ACT-01)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-07",
       "stage": "M5",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/financial-engine.md",
         "docs/design/data-model.md",
@@ -580,15 +513,13 @@
         "AC-14",
         "AC-31"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-15-m5-stage-report.md"
-      ],
-      "implementation_scope": "M5 v1.0 B implementation: schema 6 append-only practice_account / practice_account_entry (PRACTICE:USD|USDT, opening 100,000), transfers bounded by available balance, allocation at start and settlement at finish/abandon, delete reversal, training history and m5-account-report-1 analysis in UI side panel and CLI (training_m5.rs, account_report.rs; M5-A-10, M5-A-11, M5-A-14)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-08",
       "stage": "M5",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/interaction-and-workflows.md",
         "docs/design-rules/DESIGN.md",
@@ -601,15 +532,13 @@
         "AC-26",
         "AC-33"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-15-m5-stage-report.md"
-      ],
-      "implementation_scope": "M5 v1.0 B implementation: m5-sim-2 visible-close quick fill, ModifyOrder, UndoLast via SimReplayer and intraday DAY expiry; training workbench pure model (training_workbench.rs) plus UI (continuous playback with auto-pause, order/cost lines, drag-to-modify with lock, draw-to-order drafts with explicit confirm, ray/horizontal/segment drawings, measure); release M5-K02 playback benchmark (M5-A-06..09, M5-A-13, M5-A-15)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-TRN-09",
       "stage": "M5",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/data-model.md",
@@ -622,10 +551,8 @@
         "AC-21",
         "AC-32"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-15-m5-stage-report.md"
-      ],
-      "implementation_scope": "M5 v1.0 B implementation: prepare_training_data job for BINANCE/OKX BTC/USDT 1d/4h/1h (monthly archives with checksum, REST, per-batch atomic dataset_version, watermark retry), stablecoin FX decoupled, missing_fee_asset_fx false positive removed, price-affecting-only candidate pool, UTC-aligned intraday bars with idx_bar_training_port and host-side higher-timeframe aggregation; real public sources measured separately by --live-data (M5-A-01..05, M5-L-01)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-STR-01",
@@ -637,7 +564,9 @@
       ],
       "acceptance": [
         "AC-15"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-STR-02",
@@ -649,7 +578,9 @@
       ],
       "acceptance": [
         "AC-16"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-STR-03",
@@ -662,7 +593,9 @@
       "acceptance": [
         "AC-12",
         "AC-15"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-STR-04",
@@ -675,7 +608,9 @@
       "acceptance": [
         "AC-15",
         "AC-18"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-STR-05",
@@ -688,7 +623,9 @@
       "acceptance": [
         "AC-11",
         "AC-15"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-STR-06",
@@ -700,12 +637,14 @@
       ],
       "acceptance": [
         "AC-29"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -715,15 +654,13 @@
         "AC-19",
         "AC-25"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -733,15 +670,13 @@
         "AC-10",
         "AC-19"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -751,15 +686,13 @@
         "AC-19",
         "AC-24"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-04",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -769,10 +702,8 @@
         "AC-10",
         "AC-19"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-05",
@@ -786,12 +717,14 @@
       "acceptance": [
         "AC-16",
         "AC-28"
-      ]
+      ],
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-06",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -800,16 +733,13 @@
       "acceptance": [
         "AC-19"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M2/M4 local-first independence: ledger, charts, journal, K-line training and deterministic m4-report-1 reports continue offline or when model endpoints are stopped (M2-A-14, M4-A-14)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-07",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -818,15 +748,13 @@
       "acceptance": [
         "AC-24"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-AI-08",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/ai-design.md",
         "docs/design/integration-contracts.md",
@@ -836,16 +764,13 @@
         "AC-23",
         "AC-25"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M2/M4 unified capability and model contracts: UI, CLI and AI read-only tools share synchronous AppHost projections across real scopes and ScopeTarget::TrainingRun on both openai-responses and openai-chat-completions protocols (M2-A-01, M2-A-13, M4-A-14, M4-A-15)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-OPS-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/system-architecture.md"
@@ -853,17 +778,13 @@
       "acceptance": [
         "AC-09"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 consistent SQLite Backup API snapshots, pre-migration backups (including before-schema-4-* before Schema 5 DDL) and staged restore verifying manifest hashes and table_row_counts across all ledger, journal, AI and 8 simulation/training tables (M4-A-11)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-OPS-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/system-architecture.md"
@@ -871,17 +792,13 @@
       "acceptance": [
         "AC-20"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 coherent open-format library export covering ledger CSV/JSON, Markdown notes, attachments, settings and M4 simulation/simulation_bundle.json + 8 simulation/*.csv tables (M4-A-11)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-OPS-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/system-architecture.md"
@@ -890,17 +807,13 @@
         "AC-20",
         "AC-25"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-12-m3-stage-report.md"
-      ],
-      "implementation_scope": "M1–M3 per-channel/per-library DPAPI encrypted credential files (D-32) and metadata-only redacted diagnostics."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "FR-OPS-04",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/data-model.md",
         "docs/design/system-architecture.md"
@@ -908,17 +821,13 @@
       "acceptance": [
         "AC-20"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 library delete preview/confirmation plus M4 preview_delete_training_run / delete_training_run single-transaction scoped deletion without touching real ledger or other runs (M4-A-11)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-01",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md",
@@ -930,17 +839,13 @@
         "AC-13",
         "AC-22"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 fixed-precision Decimal accounting, FIFO cost lots, cash_exchange, m4-sim-1 simulated matching/reservations/composable fees and m4-report-1 training report verified against hand-calculated fixtures (M4-A-04..07, M4-A-12, M4-A-18)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-02",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md"
@@ -952,17 +857,13 @@
         "AC-23",
         "AC-24"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 versioned reports binding dataset_version, ledger_revision / state_hash, m1-ledger-3 / m2-ledger-1 / m4-sim-1 / m4-report-1 and frozen fee_profile_version_id across UI, CLI and AI (M4-A-08, M4-A-15)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-03",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md"
@@ -970,16 +871,13 @@
       "acceptance": [
         "AC-26"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M2 first-screen & navigation latency plus M4 release hidden-HWND execution_speed_opt_out 1,000-bar + default indicators 300-step next-bar latency meeting p95 <= 100 ms with raw samples recorded (M2-A-20, M4-K03, M4-A-17)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-04",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md"
@@ -987,15 +885,13 @@
       "acceptance": [
         "AC-26"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-05",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md"
@@ -1005,16 +901,13 @@
         "AC-24",
         "AC-26"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
-      ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-06",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md",
@@ -1024,12 +917,8 @@
         "AC-09",
         "AC-14"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 atomic SQLite savepoints, pre-migration backups, single-step commit_simulation_step_atomic, subprocess crash_mid_advance rollback with zero half-steps, and verify_or_mark_run_damaged hash checks (M4-A-09, M4-A-11)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-07",
@@ -1044,11 +933,10 @@
         "AC-30"
       ],
       "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-12-m3-stage-report.md"
+        "docs/evidence/2026-11-12-m3-stage-report.md",
+        "docs/evidence/2026-12-08-nsh-poc.md"
       ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "implementation_scope": "D-43 clean pure-Rust NSH shell built with x86_64-pc-windows-msvc + +crt-static (0 external MSVC CRT DLL imports, 28 inbox Windows DLLs), preserved NSIS 3.13 per-user installer and PE import verification; clean-machine H-03 (#19) remains not-run."
     },
     {
       "id": "NFR-08",
@@ -1063,15 +951,14 @@
         "AC-27"
       ],
       "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md"
+        "docs/evidence/2026-12-08-nsh-poc.md"
       ],
-      "implementation_scope": "M2 v1.0 B review repairs: actual background UI workflows, frozen account/date/journal scopes, model/keyring isolation, native release measurements and real package manifests; B/A/product results remain distinct in the M2 stage report and the needs-user issues."
+      "implementation_scope": "D-43 3-crate workspace with locked Cargo.lock, 15-license permissive whitelist collection (scripts/collect_third_party_licenses.py, THIRD-PARTY-NOTICES.txt), and D-25 quiet nsh-testing::Headless & unit tests requiring no visible windows or real accounts."
     },
     {
       "id": "NFR-09",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md",
@@ -1081,16 +968,13 @@
         "AC-14",
         "AC-27"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M2–M4 Chinese-first i18n, focus & Escape handling, colorblind-safe up/down symbols, persistent 模拟训练 badge and M4 shortcut separation (N/→ next-bar vs Ctrl+Enter order submit, P/O/J/Esc) verified headlessly (M4-A-16); manual H-01/H-02/H-05 remain not-run."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-10",
       "stage": "M2",
-      "status": "implemented",
+      "status": "planned",
       "design": [
         "docs/design/system-architecture.md",
         "docs/design/integration-contracts.md",
@@ -1101,12 +985,8 @@
         "AC-20",
         "AC-25"
       ],
-      "evidence": [
-        "docs/evidence/2026-11-08-m1-stage-report.md",
-        "docs/evidence/2026-11-09-m2-stage-report.md",
-        "docs/evidence/2026-11-14-m4-stage-report.md"
-      ],
-      "implementation_scope": "M1–M4 local-only default storage, explicit AI scope boundaries (including post-finish-only ScopeTarget::TrainingRun and pre-reveal masking), prompt-injection defense and redacted diagnostics (M4-A-14)."
+      "evidence": [],
+      "implementation_scope": "Reset to planned under D-43 (2026-12-08 clean pure-Rust NSH shell rebuild; prior M1-M5 business code stripped, design docs retained as draft for step-by-step rebuild)."
     },
     {
       "id": "NFR-11",
@@ -1121,9 +1001,10 @@
         "AC-30"
       ],
       "evidence": [
-        "docs/evidence/2026-11-12-m3-stage-report.md"
+        "docs/evidence/2026-11-12-m3-stage-report.md",
+        "docs/evidence/2026-12-08-nsh-poc.md"
       ],
-      "implementation_scope": "M3 v1.0 (PR #3, main 6f0aff3): Inno Setup per-user installers for delta/delta-dev, version/identity resources, single instance and control pipe, install-dev, Ed25519-signed release update rehearsed on loopback; v0.1.1 published and its assets verified with the embedded key. H-03/H-04 manual checks remain not-run."
+      "implementation_scope": "Preserved M3 NSIS 3.13 per-user installers for delta/delta-dev (D-39/D-40), version/identity resources, Win32 tray & close-to-tray (D-36/D-37), single instance and control pipe, install-dev, Ed25519-signed release update with file-level pre-update backup and retained v0.1.1 offline signature fixture (D-41); H-03/H-04 manual checks remain not-run."
     }
   ]
 }

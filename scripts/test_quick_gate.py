@@ -156,18 +156,17 @@ class QuickGateTests(unittest.TestCase):
                 quick_gate.crate_scope(["crates/app-b/src/lib.rs"], False, root),
                 ["--workspace"],
             )
-        # Real repository graph detects delta-desktop's gpui-kit/test-support dev feature:
-        # editing delta-desktop alone stays `-p delta-desktop` (already unified), whereas
-        # editing delta-cli alone collapses to `--workspace` to avoid feature-split thrashing.
+        # Real repository graph has no `[dev-dependencies]` feature widening under NSH:
+        # editing delta-desktop or delta-cli alone stays scoped to that crate (`-p ...`).
         _, _, real_widening = quick_gate.workspace_graph(quick_gate.ROOT)
-        self.assertEqual(real_widening, {"delta-desktop"})
+        self.assertEqual(real_widening, set())
         self.assertEqual(
             quick_gate.crate_scope(["crates/delta-desktop/src/lib.rs"], False, quick_gate.ROOT),
             ["-p", "delta-desktop"],
         )
         self.assertEqual(
             quick_gate.crate_scope(["crates/delta-cli/src/main.rs"], False, quick_gate.ROOT),
-            ["--workspace"],
+            ["-p", "delta-cli"],
         )
 
     def test_changed_files_since_base_includes_branch_commits_and_working_tree(self):
@@ -236,7 +235,7 @@ class QuickGateTests(unittest.TestCase):
 
         # Rust, shared manifests, ci.yml, license notices, or unrecognized files run full suite.
         for path in (
-            "crates/delta-core/src/lib.rs",
+            "crates/delta-app/src/lib.rs",
             ".github/workflows/ci.yml",
             "LICENSE",
             "THIRD-PARTY-NOTICES.txt",

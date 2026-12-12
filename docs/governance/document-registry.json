@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentStage": "M5",
+  "currentStage": "M3",
   "documents": [
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -17,8 +17,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA：Agent 与开发者工作入口",
-      "reviewed": "2026-11-27",
-      "basis": "D-38、D-40；vendor-neutral 工作入口与审核前本机开发版安装规则"
+      "reviewed": "2026-12-08",
+      "basis": "D-38、D-40、D-43；vendor-neutral 工作入口，桌面边界更新为纯 Rust NSH + nsh-longbridge（ADR-0004）"
     },
     {
       "path": "CLAUDE.md",
@@ -44,8 +44,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "开发中踩过的坑与出现次数；3 次提升进开发规则",
-      "reviewed": "2026-11-24",
-      "basis": "D-38（2026-11-24 流程统一）"
+      "reviewed": "2026-12-08",
+      "basis": "D-38 教训循环；2026-12-08 增补 NSH [patch.crates-io] 版本匹配与隐藏窗口 PrintWindow 教训（#64）"
     },
     {
       "path": "DESIGN.md",
@@ -62,8 +62,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA",
-      "reviewed": "2026-12-06",
-      "basis": "M2 v1.0 B ready-for-review；2026-11-24 D-38 流程统一；2026-11-27 D-40 快捷方式口径；2026-11-29 D-41 移除历史 v0.1.1 发布表述；2026-12-06 D-42 许可迁移至 MIT"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 纯 Rust NSH 干净桌面外壳 + 保留 M3 NSIS 安装/更新/托盘基线（#64），D-42 MIT 许可"
     },
     {
       "path": "REVIEW.md",
@@ -89,8 +89,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 文档导航",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；专题正本与最短阅读路径；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 纯 Rust NSH 干净外壳重建导航与 2026-12-08 NSH PoC 证据入口"
     },
     {
       "path": "docs/decisions/0001-document-governance.md",
@@ -113,11 +113,21 @@
     {
       "path": "docs/decisions/0003-first-round-stack.md",
       "kind": "decision",
-      "status": "active",
+      "status": "superseded",
       "owner": "维护者",
       "scope": "ADR-0003：数据优先架构重排与桌面 UI 技术栈重评",
-      "reviewed": "2026-11-07",
-      "basis": "D-20；2026-11-07 GPUI 合理性复盘与金融数据底座调研证据"
+      "reviewed": "2026-12-08",
+      "basis": "D-20、D-21 历史架构决策；2026-12-08 由 D-43 / ADR-0004 替代（D-22 100% 纯 Rust 继续有效）",
+      "supersededBy": "docs/decisions/0004-nsh-clean-shell.md"
+    },
+    {
+      "path": "docs/decisions/0004-nsh-clean-shell.md",
+      "kind": "decision",
+      "status": "active",
+      "owner": "维护者",
+      "scope": "ADR-0004：基于纯 Rust NSH 重建干净桌面外壳（替代 GPUI）",
+      "reviewed": "2026-12-08",
+      "basis": "D-43（Issue #64）；2026-12-08 纯 Rust NSH PoC 验证证据，替代 ADR-0003 桌面 UI 选型与前序业务实现"
     },
     {
       "path": "docs/decisions/README.md",
@@ -125,8 +135,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "决策与待处理入口",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；ADR-0001～0003 与确认记录索引；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-01～D-43 与 ADR-0001～0004 索引（标注 ADR-0003 已由 ADR-0004 替代）"
     },
     {
       "path": "docs/decisions/confirmed-decisions.md",
@@ -134,8 +144,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "已确认决定与设计默认值",
-      "reviewed": "2026-12-06",
-      "basis": "D-01～D-42 用户确认决定及 A-01～A-08 可逆设计默认值；2026-11-29 D-41 移除历史 v0.1.1 发布并改为每周 Release Build Check；2026-12-06 D-42 项目许可从 Apache-2.0 迁移至 MIT"
+      "reviewed": "2026-12-08",
+      "basis": "D-01～D-43 用户确认决定与 A-01～A-08 可逆默认值；2026-12-08 新增 D-43 纯 Rust NSH 干净外壳重建与 2 项宽松许可白名单扩展"
     },
     {
       "path": "docs/decisions/open-questions.md",
@@ -143,8 +153,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "上游事项台账（开源风险与适配缺口），以及原后续循环与用户事项的去向",
-      "reviewed": "2026-11-29",
-      "basis": "D-38：后续循环与用户事项转为 issue；2026-11-29 D-41 更新 LOOP-04 去向"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 归档 GPUI 专属项 OSS-01/09，新增 NSH 上游跟踪项 OSS-13～OSS-17"
     },
     {
       "path": "docs/evidence/2026-11-15-m5-stage-report.md",
@@ -152,8 +162,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M5 v1.0 阶段验证与交付报告（已经 PR #9 集成；2026-11-24 改为 issue 驱动时自 docs/delivery/stage-report.md 迁入证据）",
-      "reviewed": "2026-11-24",
-      "basis": "M5 v1.0 B 实现与自检：verify-stage --stage M5 --plan-version 1.0 --ui-smoke --ui-bench --live-data 与 M1～M4 同指纹回归实跑结果"
+      "reviewed": "2026-12-08",
+      "basis": "M5 历史阶段报告参考；2026-12-08 修正已归档 m5-stage-cases.json 与 PROVENANCE.md 链接指向固定提交 ecdb9a2"
     },
     {
       "path": "docs/evidence/2026-11-14-m4-stage-report.md",
@@ -161,8 +171,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M4 v1.0 阶段验证与交付报告（已经 PR #6 集成；M5 开始时自 docs/delivery/stage-report.md 迁入证据）",
-      "reviewed": "2026-11-24",
-      "basis": "M4 v1.0 B 实现与 A 审核，最终源码指纹 02d0f1bd；ACT-13 合并为 main 0ba6010；两级门禁 PR #7 合并为 main a44f86f；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "M4 历史阶段报告参考；2026-12-08 修正已归档 m4-stage-cases.json 链接指向固定提交 ecdb9a2"
     },
     {
       "path": "docs/evidence/2026-11-12-m3-stage-report.md",
@@ -179,8 +189,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M2 v1.0 阶段验证与交付报告（已经 PR #2 集成；M3 开始时自 docs/delivery/stage-report.md 迁入证据）",
-      "reviewed": "2026-11-24",
-      "basis": "M2 v1.0 B 修复 F-01～F-07、A 审核修复 F-08/F-09 与界面重设计；源码指纹 3c6a16dc；ACT-09 合并为 main 5f30f6e；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "M2 历史阶段报告参考；2026-12-08 修正已归档 m2-stage-cases.json 链接指向固定提交 ecdb9a2"
     },
     {
       "path": "docs/evidence/2026-11-08-m1-stage-report.md",
@@ -197,8 +207,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA UI 与交互约束",
-      "reviewed": "2026-11-07",
-      "basis": "D-20、ADR-0003；核心与桌面 UI 解耦及 M2+ 图表与交互约束"
+      "reviewed": "2026-12-08",
+      "basis": "D-43、ADR-0004；纯 Rust NSH + nsh-longbridge 桌面与图表基线、nsh-testing::Headless 与 Painter::render 证据约束"
     },
     {
       "path": "docs/design/ai-design.md",
@@ -206,8 +216,8 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "DELTA AI 分析设计",
-      "reviewed": "2026-11-12",
-      "basis": "M4 v1.0: ScopeTarget::TrainingRun finished-only gate, 5 training.* read-only tools, SIM-ORD/SIM-FILL/TRN-NOTE citation checks and separate self-evaluation"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留为后续业务重建目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块"
     },
     {
       "path": "docs/design/context-state-management.md",
@@ -215,8 +225,8 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "AI 上下文、会话与运行状态",
-      "reviewed": "2026-11-08",
-      "basis": "M2 B review F-04: full connection/journal fingerprints, model/keyring isolation, cumulative budgets, history/compaction guards"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留为后续业务重建目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块"
     },
     {
       "path": "docs/design/data-model.md",
@@ -224,8 +234,8 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "DELTA 数据模型设计",
-      "reviewed": "2026-11-12",
-      "basis": "M4 v1.0: Schema 5 pre-migration backup, 8 isolated simulation/training tables, immutability/monotonicity triggers and simulation export/backup coverage"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留为后续业务重建目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块"
     },
     {
       "path": "docs/design/financial-engine.md",
@@ -233,8 +243,8 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "DELTA 金融计算与模拟规则",
-      "reviewed": "2026-11-24",
-      "basis": "M4 v1.0: m4-sim-1 / m4-report-1 pure Decimal matching, O->L->H->C path, reservations, composable fees, PIT split adjustment and training report；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留为后续业务重建目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块"
     },
     {
       "path": "docs/design/integration-contracts.md",
@@ -242,8 +252,8 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "统一能力与适配接口",
-      "reviewed": "2026-11-12",
-      "basis": "M4 v1.0: synchronous AppHost training contracts shared by UI/CLI, SQL-truncated TrainingDataPort and post-finish TrainingRun AI gateway"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留为后续业务重建目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块"
     },
     {
       "path": "docs/design/interaction-and-workflows.md",
@@ -251,8 +261,8 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "DELTA 交互与工作流设计",
-      "reviewed": "2026-11-12",
-      "basis": "M4 v1.0: 7th 训练 workspace page, 模拟训练 badge, N/→ vs Ctrl+Enter shortcut separation and post-finish report -> explicit 揭示 -> AI review"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：第 10 节 #window-tray 托盘与关闭策略在 NSH 外壳生效，第 1～9 节保留为后续业务重建草案"
     },
     {
       "path": "docs/design/rust-model-client.md",
@@ -260,17 +270,17 @@
       "status": "draft",
       "owner": "维护者",
       "scope": "Rust 模型客户端、双协议、流式与自研边界",
-      "reviewed": "2026-11-08",
-      "basis": "M2 B review: actual delta-model/delta-app split, dual-protocol validation and correct AC-24/25 references"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留为后续业务重建目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块"
     },
     {
       "path": "docs/design/system-architecture.md",
       "kind": "design",
-      "status": "draft",
+      "status": "active",
       "owner": "维护者",
       "scope": "DELTA 系统架构设计",
-      "reviewed": "2026-11-12",
-      "basis": "M4 v1.0: delta-core::sim / sim_report, delta-data Schema 5 truncated port, delta-app training host/AI scope and desktop/CLI parity"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 / ADR-0004：3-crate 纯 Rust NSH 干净外壳与保留的 M3 平台/托盘/单实例 IPC/Ed25519 更新/NSIS 架构"
     },
     {
       "path": "docs/dev-rules/architecture-and-open-source.md",
@@ -278,8 +288,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "架构与开源复用规则",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；开源调研门槛、数据所有权与 UI 解耦约束；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-42、D-43；同步 3-crate 当前边界与 15 项第三方宽松许可白名单（含 Apache-2.0 WITH LLVM-exception 与 CDLA-Permissive-2.0）"
     },
     {
       "path": "docs/dev-rules/data-and-security.md",
@@ -323,8 +333,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "验证与交付门禁",
-      "reviewed": "2026-12-06",
-      "basis": "M4 v1.0: verify-stage --stage M4 (--ui-smoke --ui-bench) established with same-fingerprint M1/M2/M3 regressions and M4-W01..W07 completion table；2026-11-24 D-38 流程统一；2026-12-06 同步 quick_gate --base/dev-feature 收口与 CI/Release 分层"
+      "reviewed": "2026-12-08",
+      "basis": "D-43：当前生效 M3 安装/更新与 NSH 无头/隐藏窗口静音门禁、15 项许可核查与 65 需求/33 AC 校验说明"
     },
     {
       "path": "docs/dev-rules/repo-map.md",
@@ -332,8 +342,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "仓库地图",
-      "reviewed": "2026-12-06",
-      "basis": "M4 v1.0；D-38 流程统一；D-41 同步发布状态与 release.py 说明；D-42 同步 D-01～D-42 与 THIRD-PARTY-NOTICES.txt 说明"
+      "reviewed": "2026-12-08",
+      "basis": "D-43：收敛为 delta-app/delta-desktop/delta-cli 3-crate 工作区、m3-stage-cases.json 与 release/v0.1.1/ 夹具"
     },
     {
       "path": "docs/engineering/delivery-plan.md",
@@ -341,8 +351,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 实施路线与验收计划",
-      "reviewed": "2026-11-29",
-      "basis": "D-33 inserts M5 training workbench; strategy research M6, extension M7; AC-31..AC-33；2026-11-24 D-38 流程统一；2026-11-29 D-41 移除历史 v0.1.1 发布表述"
+      "reviewed": "2026-12-08",
+      "basis": "D-43：保留全部 AC-01～AC-33 稳定编号，明确当前活跃基线为干净 NSH 外壳 + 保留的 M3 门禁，其余业务里程碑重置为待重建"
     },
     {
       "path": "docs/engineering/technology-selection.md",
@@ -350,8 +360,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 技术栈与通用能力比较",
-      "reviewed": "2026-11-24",
-      "basis": "M2 locked compatibility; S-23 ZIP/Rust installer fallback with explicit MSVC target, encoded static-CRT flags and PE dependency checks；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 / ADR-0004：当前生效纯 Rust NSH + nsh-longbridge + NSIS 3.13 / Ed25519 / DPAPI 栈与 15 项许可白名单"
     },
     {
       "path": "docs/evidence/2026-09-26-codex-rust-research.md",
@@ -395,8 +405,17 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "证据索引",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；版本化调研与验证证据索引；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "登记 2026-12-08 纯 Rust NSH PoC 证据，标注前期 M1～M5 阶段报告与 GPUI spike 为历史参考"
+    },
+    {
+      "path": "docs/evidence/2026-12-08-nsh-poc.md",
+      "kind": "evidence",
+      "status": "active",
+      "owner": "维护者",
+      "scope": "2026-12-08：纯 Rust NSH 技术验证（PoC）证据",
+      "reviewed": "2026-12-08",
+      "basis": "D-43（Issue #64）：Rust 1.99.1 +crt-static 编译、PE 导入审查、340 包许可盘点、nsh-testing::Headless 静音测试与 1,000 根 K 线 Canvas 微基准实测"
     },
     {
       "path": "docs/governance/documentation-policy.md",
@@ -422,8 +441,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "项目关键事实与接续入口",
-      "reviewed": "2026-11-24",
-      "basis": "D-01～20；从文档治理基线重建后的关键入口与接续规则；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 纯 Rust NSH 干净外壳 + 3-crate 工作区与保留 M3 基线接续入口"
     },
     {
       "path": "docs/requirements/product-requirements.md",
@@ -431,8 +450,8 @@
       "status": "active",
       "owner": "维护者",
       "scope": "DELTA 产品需求文档",
-      "reviewed": "2026-11-24",
-      "basis": "M2 B review: autosave drafts/scope, period/cutoff search, per-library credentials, log privacy and standalone Windows package dependencies；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "D-43 重建基线：保留全部 65 项 FR/NFR 稳定编号与优先级作为长期目标，实际状态以 traceability.json 为准"
     },
     {
       "path": "docs/templates/change-proposal.md",
@@ -476,8 +495,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M1 测试夹具来源、合成边界与许可证说明",
-      "reviewed": "2026-12-06",
-      "basis": "M1 v2.6 Agent B 复查；2026-12-06 D-42 随目录保留 exchange_calendars 上游 Apache-2.0 原文 LICENSE-exchange_calendars"
+      "reviewed": "2026-12-08",
+      "basis": "D-43：移除前期业务夹具条目，仅保留 release/v0.1.1/ 离线签名回归夹具说明"
     },
     {
       "path": "docs/evidence/2026-11-08-ccxt-rust-poc.md",
@@ -503,8 +522,8 @@
       "status": "reference",
       "owner": "维护者",
       "scope": "M1–M2 锁文件 885 个第三方包的许可表达式、分支、MPL-2.0 通知与盘点边界",
-      "reviewed": "2026-11-24",
-      "basis": "M2 final 885-package coverage; complete AND obligations, 48 pinned-text/source fallbacks and both real package archive hashes verified；2026-11-24 D-38 流程统一"
+      "reviewed": "2026-12-08",
+      "basis": "M1-M2 历史 885 包许可盘点参考；2026-12-08 修正已归档 PROVENANCE.md 链接指向固定提交 ecdb9a2"
     }
   ]
 }

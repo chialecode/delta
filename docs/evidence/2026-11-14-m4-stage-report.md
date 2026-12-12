@@ -2,7 +2,7 @@
 
 > 2026-11-14 归档说明（Agent A，M5 开始时阶段清理）：本报告原位于 `docs/delivery/stage-report.md`。M4 已按 `ACT-13` 授权经 [PR #6](https://github.com/chialecode/delta/pull/6) squash 合并为 `main` 提交 `0ba60104413135fe1da3dc034aea7b0dc8879a50`；随后两级门禁（`quick_gate.py`）经 PR #7 合并为 `main` `a44f86f4a168e7dd9c51d186cd9668a51d1f0ccd`。正文保持合并时内容，只修正归档后的相对链接；未关闭事项（H-05、ACT-01 / `M4-L-01`、`LOOP-06` 中未被 M5 承接的部分）已回写正本。
 
-更新：2026-11-13；角色：Agent B（实现与自检）、Agent A（集中技术审核）；唯一计划：M4 v1.0（PR #6 版本 `docs/delivery/stage-plan.md`，Git 历史归档），用例见 [m4-stage-cases.json](../delivery/m4-stage-cases.json)。分支 `codex/m4-kline-training`；固定父提交 `45ac8c527ab5b51217d5f712deebd704e9d539ef`；**最终被测源码指纹 `02d0f1bdb3084b9e5d43d5f5e7ae1e05eab94a88049fc23ee9b28c13c69c727e`**（A 审核时为 `96254d7d…`，差异为[阶段内追加](#stage-additions)；B 自检指纹 `b104c94a…`，与 A 审核时的差异仅为 A 修正 F-01）；完整阶段提交 SHA 以 `git rev-parse HEAD` 为准。未跟踪 `workers/` 未读取、构建、修改或暂存；push、PR 与合并按 2026-11-14 的 ACT-13 授权执行；未创建 GitHub Release，未改远端设置。
+更新：2026-11-13；角色：Agent B（实现与自检）、Agent A（集中技术审核）；唯一计划：M4 v1.0（PR #6 版本 `docs/delivery/stage-plan.md`，Git 历史归档），用例见 [m4-stage-cases.json（Git 历史归档）](https://github.com/chialecode/delta/blob/ecdb9a2217e3f8cfb675ebd2933727a19271242a/docs/delivery/m4-stage-cases.json)。分支 `codex/m4-kline-training`；固定父提交 `45ac8c527ab5b51217d5f712deebd704e9d539ef`；**最终被测源码指纹 `02d0f1bdb3084b9e5d43d5f5e7ae1e05eab94a88049fc23ee9b28c13c69c727e`**（A 审核时为 `96254d7d…`，差异为[阶段内追加](#stage-additions)；B 自检指纹 `b104c94a…`，与 A 审核时的差异仅为 A 修正 F-01）；完整阶段提交 SHA 以 `git rev-parse HEAD` 为准。未跟踪 `workers/` 未读取、构建、修改或暂存；push、PR 与合并按 2026-11-14 的 ACT-13 授权执行；未创建 GitHub Release，未改远端设置。
 
 ## 当前判断
 

@@ -1,5 +1,8 @@
 # 统一能力与适配接口
 
+> [!NOTE]
+> **D-43 重建基线**：本文保留为后续业务重建的目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块（见 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md)）。
+
 版本 0.5 · 2026-11-12 · 公共类型与 M1–M4 实现边界见第 7 节，尚非稳定 SDK。金融口径见 [金融规则](financial-engine.md)，AI 状态见 [上下文管理](context-state-management.md)。
 
 ## 1. 单一调用路径

@@ -2,32 +2,28 @@ DELTA - Third-Party Open Source Software Notices
 ================================================
 
 DELTA is licensed under the MIT License (see LICENSE).
-The M2 machine-readable per-package license inventory (885 packages) is tracked in:
-- docs/evidence/2026-11-08-dependency-licenses.json
-- docs/evidence/2026-11-08-dependency-licenses.md
-The current graph from `cargo metadata --locked --format-version 1` has 6 workspace
-packages + 892 resolved third-party dependency packages (Cargo.lock SHA-256, LF:
-5d2ca2ff7142f715a852bdada8d16aae58c71ef686c5dd4e614d9184767bc351). Every package
+The current graph from `cargo metadata --locked --format-version 1` has 3 workspace
+packages + 397 resolved third-party dependency packages (Cargo.lock SHA-256, LF:
+88de0b4db399a1fa7fdd66374c13ea5ba7d870eb03745fc5ee1a97c97a62d809). Every package
 build regenerates and bundles the complete inventory via
 `scripts/collect_third_party_licenses.py`, so the `third-party-licenses/` directory
 of each installer/package is authoritative.
 
-1. Summary of Selected License Branches (892 Packages)
+1. Summary of Selected License Branches (397 Packages)
 ------------------------------------------------------
-- MIT: 779 packages
-- Apache-2.0: 57 packages (see Section 6 for full Apache-2.0 license text)
-- Unicode-3.0: 22 packages
-- BSD-3-Clause: 11 packages
-- ISC: 5 packages
-- BSD-2-Clause: 4 packages
-- MPL-2.0: 3 packages (see Section 2 below)
-- Zlib: 3 packages
-- 0BSD: 2 packages
-- CC0-1.0: 2 packages
-- MIT AND Unicode-3.0: 1 package (`unicode-ident` v1.0.27)
-- MIT AND BSD-3-Clause: 1 package (`encoding_rs` v0.8.44)
-- MIT AND NCSA: 1 package (`libfuzzer-sys` v0.4.13)
+- MIT: 343 packages
+- Unicode-3.0: 18 packages
+- Apache-2.0: 15 packages (see Section 5 for full Apache-2.0 license text)
+- BSD-3-Clause: 7 packages
+- CDLA-Permissive-2.0: 3 packages (`webpki-root-certs` v1.0.12, `webpki-roots` v0.26.11, `webpki-roots` v1.0.12)
+- Zlib: 3 packages (`foldhash` v0.2.0, `slotmap` v1.1.1, `zlib-rs` v0.6.8)
+- ISC: 2 packages (`rustls-webpki` v0.103.16, `untrusted` v0.9.0)
 - Apache-2.0 AND ISC: 1 package (`ring` v0.17.14)
+- Apache-2.0 WITH LLVM-exception: 1 package (`winx` v0.36.5)
+- BSD-2-Clause: 1 package (`arrayref` v0.3.9)
+- CC0-1.0: 1 package (`hexf-parse` v0.2.1)
+- MIT AND BSD-3-Clause: 1 package (`encoding_rs` v0.8.44)
+- MIT AND Unicode-3.0: 1 package (`unicode-ident` v1.0.27)
 
 Each distributed package includes third-party-licenses/ with per-package
 ATTRIBUTION.json, all original notices found in the locked source, and texts
@@ -40,43 +36,27 @@ upstream commit identities and fallback flags are recorded in the inventory.
 
 2. Mozilla Public License 2.0 (MPL-2.0) Source Availability Notice (`OSS-11`)
 -----------------------------------------------------------------------------
-The following unmodified crates in `Cargo.lock` are licensed under the Mozilla
-Public License, Version 2.0 (https://mozilla.org/MPL/2.0/):
+No MPL-2.0 crates are present in the current locked dependency graph.
 
-- `dwrote` v0.11.5 (Windows DirectWrite bindings used by `gpui-pre` / `gpui-kit`)
-  - Upstream Repository: https://github.com/servo/dwrote-rs
-  - Crates.io Source Archive: https://static.crates.io/crates/dwrote/dwrote-0.11.5.crate
-- `option-ext` v0.2.0 (Option extension helper used by `dirs-sys`)
-  - Upstream Repository: https://github.com/soc/option-ext.git
-  - Crates.io Source Archive: https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate
-- `cbindgen` v0.28.0 (Build-time only dependency; not linked into runtime binaries)
-  - Upstream Repository: https://github.com/mozilla/cbindgen
-  - Crates.io Source Archive: https://static.crates.io/crates/cbindgen/cbindgen-0.28.0.crate
+3. Key Direct & Transitive Dependencies
+---------------------------------------
+- `nsh-core` v0.8.0 (Apache-2.0)
+- `nsh-base` v0.8.0 (Apache-2.0)
+- `nsh-engine` v0.8.0 (Apache-2.0)
+- `nsh-platform-windows` v0.8.0 (Apache-2.0)
+- `nsh-longbridge` v0.1.0 (Apache-2.0)
+- `nsh-testing` v0.8.0 (Apache-2.0)
+- `ed25519-dalek` v3.0.0 (BSD-3-Clause)
+- `reqwest` v0.13.5 (MIT OR Apache-2.0, MIT selected)
+- `tokio` v1.54.1 (MIT)
+- `chrono` v0.4.45 (MIT OR Apache-2.0, MIT selected)
+- `windows-sys` v0.52.0 (MIT OR Apache-2.0, MIT selected)
+- `windows-sys` v0.61.2 (MIT OR Apache-2.0, MIT selected)
+- `zip` v9.9.0 (MIT)
+- `ring` v0.17.14 (Apache-2.0 AND ISC)
+- `winx` v0.36.5 (Apache-2.0 WITH LLVM-exception)
 
-DELTA makes zero modifications to the source files of `dwrote`, `option-ext`, or
-`cbindgen`. Under MPL-2.0 Section 3.2(a), the complete unmodified Source Code Form
-of each MPL-2.0 Covered Software component is available from the upstream repositories
-and crates.io archives listed above.
-
-3. Key Direct & Transitive Runtime Dependencies
------------------------------------------------
-- `gpui-kit` v0.9.0 / `gpui-pre` v0.3.11 (Apache-2.0) — Copyright Longbridge / Zed Industries
-- `ring` v0.17.14 (Apache-2.0 AND ISC) — Copyright Brian Smith / BoringSSL Contributors
-- `eventsource-stream` v0.2.3 (MIT OR Apache-2.0, MIT selected) — Copyright eventsource-stream Contributors
-- `rusqlite` v0.43.0 (MIT) & bundled SQLite (Public Domain, https://www.sqlite.org/copyright.html)
-- `reqwest` v0.13.5 (MIT OR Apache-2.0, MIT selected) — Copyright Sean McArthur
-- `tokio` v1.54.1 (MIT) — Copyright Tokio Contributors
-- `rust_decimal` v1.43.0 (MIT) — Copyright Paul Mason
-- `chrono` v0.4.45 (MIT OR Apache-2.0, MIT selected) & `chrono-tz` v0.10.4 (MIT OR Apache-2.0, MIT selected)
-
-4. Copied Third-Party Test Data
--------------------------------
-- `tests/fixtures/calendar/xnys_1990_2023.csv` (unmodified test fixture only; not linked into runtime binaries)
-  - Upstream: https://github.com/gerrymanoim/exchange_calendars (`tests/resources/xnys.csv`)
-  - Copyright: Copyright 2018 Quantopian, Inc.
-  - License: Apache-2.0 (verbatim upstream LICENSE retained at `tests/fixtures/calendar/LICENSE-exchange_calendars` and reproduced in Section 6 below; upstream repository has no `NOTICE` file)
-
-5. Installer: NSIS (Nullsoft Scriptable Install System)
+4. Installer: NSIS (Nullsoft Scriptable Install System)
 -------------------------------------------------------
 DELTA installers (`*-setup-*-x64.exe`) are built with NSIS 3.13
 (https://nsis.sourceforge.io/) and contain its installer stub, its System and
@@ -101,16 +81,14 @@ Contributors. These parts are licensed under the zlib/libpng license:
 
 The installers do not use NSIS's LZMA (CPL-1.0) or bzip2 compression modules.
 
-6. Full Text of the Apache License, Version 2.0 (for Third-Party Components)
+5. Full Text of the Apache License, Version 2.0 (for Third-Party Components)
 ----------------------------------------------------------------------------
 Because DELTA itself is licensed under the MIT License (see LICENSE), the full
 text of the Apache License, Version 2.0 is reproduced verbatim below for all
-compiled/bundled Apache-2.0 third-party dependencies (57 Apache-2.0 crates
-including `gpui-kit` / `gpui-pre`, plus `ring` under `Apache-2.0 AND ISC`) and
-the copied Apache-2.0 test fixture (`tests/fixtures/calendar/xnys_1990_2023.csv`).
-None of these Apache-2.0 crates or upstream repositories ship a `NOTICE` file;
-any original `LICENSE*` or `NOTICE*` files in locked dependencies are also
-automatically collected into `third-party-licenses/` by every package build.
+compiled/bundled Apache-2.0 third-party dependencies (including `nsh-*` and
+`nsh-longbridge`). Any original `LICENSE*` or `NOTICE*` files in locked
+dependencies are also automatically collected into `third-party-licenses/` by
+every package build.
 
                                  Apache License
                            Version 2.0, January 2004

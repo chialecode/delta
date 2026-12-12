@@ -1,12 +1,12 @@
 # M5 v1.0 阶段验证与交付报告
 
-更新：2026-11-22；角色：Agent B（实现与自检）、Agent A（集中技术审核）。唯一计划：[M5 计划](https://github.com/chialecode/delta/blob/805d5aa011a25c92b399237543fd50e1b5fdde68/docs/delivery/stage-plan.md) v1.0，用例见 [m5-stage-cases.json](../delivery/m5-stage-cases.json)；用户口径见 [D-33、D-34、D-35、D-36、D-37](../decisions/confirmed-decisions.md)。分支 `codex/m5-training-workbench`；固定阶段父提交 `a44f86f4a168e7dd9c51d186cd9668a51d1f0ccd`；B 交付时整套门禁的被测源码指纹 `c97131fc40a746b5d0a475b7e0b79a9fb938d73b7c0e2831fe0a5c4793dcafe6`，A 审核修正后的源码指纹 `9d51a55f4950522f5bfdbf25cba7629e94d3e899e210a14257036f976ec7f3e2`（差异与验证见 [A 集中技术审核](#a-review)），**2026-11-22 托盘与开发版常驻增补后的当前源码指纹 `2c21972c0c51118c5bee45b38612a69f438aee8c5a66376ad97042368213fc06`**（见 [D-36 / D-37 增补验证](#d36)）；完整阶段提交 SHA 以 `git rev-parse HEAD` 为准（B 交付时的 SHA 写在交接说明中）。未跟踪的 `workers/` 未读取、构建、修改或暂存；未 push、未操作 PR、未发布版本。
+更新：2026-11-22；角色：Agent B（实现与自检）、Agent A（集中技术审核）。唯一计划：[M5 计划](https://github.com/chialecode/delta/blob/805d5aa011a25c92b399237543fd50e1b5fdde68/docs/delivery/stage-plan.md) v1.0，用例见 [m5-stage-cases.json（Git 历史归档）](https://github.com/chialecode/delta/blob/ecdb9a2217e3f8cfb675ebd2933727a19271242a/docs/delivery/m5-stage-cases.json)；用户口径见 [D-33、D-34、D-35、D-36、D-37](../decisions/confirmed-decisions.md)。分支 `codex/m5-training-workbench`；固定阶段父提交 `a44f86f4a168e7dd9c51d186cd9668a51d1f0ccd`；B 交付时整套门禁的被测源码指纹 `c97131fc40a746b5d0a475b7e0b79a9fb938d73b7c0e2831fe0a5c4793dcafe6`，A 审核修正后的源码指纹 `9d51a55f4950522f5bfdbf25cba7629e94d3e899e210a14257036f976ec7f3e2`（差异与验证见 [A 集中技术审核](#a-review)），**2026-11-22 托盘与开发版常驻增补后的当前源码指纹 `2c21972c0c51118c5bee45b38612a69f438aee8c5a66376ad97042368213fc06`**（见 [D-36 / D-37 增补验证](#d36)）；完整阶段提交 SHA 以 `git rev-parse HEAD` 为准（B 交付时的 SHA 写在交接说明中）。未跟踪的 `workers/` 未读取、构建、修改或暂存；未 push、未操作 PR、未发布版本。
 
 ## 当前判断
 
 **B 实现与自检：完成；A 集中技术审核：通过（2026-11-15，修正 1 项阻断，工程阻断为零）；产品验收：未开始（`H-06` not-run）。** 在上述指纹下，`verify-stage --stage M5 --plan-version 1.0 --ui-smoke --ui-bench --live-data` overall **passed**：`M5-G-01～07`、`M5-A-01～17`、`M5-L-01` 与 `M5-K01～K03` 全部 passed，`M5-M-01`（人工 H-06）not-run。同一指纹下 M1 v2.6、M2 v1.0（`--ui-smoke --ui-bench`）、M3 v1.0（`--installer --ui-smoke`）、M4 v1.0（`--ui-smoke --ui-bench`）回归全部 passed。门禁全程 `below_normal`、0 个可见窗口、前台焦点不变（D-25），开发者本机 `delta` / `delta-dev` 数据与文档目录未被触碰（D-26）。
 
-**真实公开源与录制夹具分开声明**：`M5-K01` / `M5-L-01` 是对币安、欧易真实公开服务的实跑（临时资料库，release 构建）；其余数据类用例使用 `crates/delta-app/src/market_fixture.rs` 的**完全合成**回环行情夹具（币安/欧易报文结构），不证明真实价格或服务可用性（见 [夹具来源](../../tests/fixtures/PROVENANCE.md#5-m5-追加夹具2026-11-15agent-b)）。
+**真实公开源与录制夹具分开声明**：`M5-K01` / `M5-L-01` 是对币安、欧易真实公开服务的实跑（临时资料库，release 构建）；其余数据类用例使用 `crates/delta-app/src/market_fixture.rs` 的**完全合成**回环行情夹具（币安/欧易报文结构），不证明真实价格或服务可用性（见 [夹具来源（D-43 前历史归档）](https://github.com/chialecode/delta/blob/ecdb9a2217e3f8cfb675ebd2933727a19271242a/tests/fixtures/PROVENANCE.md)）。
 
 ## Spike 结论（计划第 5 节）
 

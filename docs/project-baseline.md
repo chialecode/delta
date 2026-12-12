@@ -1,17 +1,19 @@
 # 项目关键事实与接续入口
 
-更新：2026-11-14（按 [D-20](decisions/confirmed-decisions.md) 从文档治理基线重建；D-33 插入 M5 训练工作台）。本文保留项目的关键入口和上下文；具体事实以所链接正本为准。
+更新：2026-12-08（按 [D-43](decisions/confirmed-decisions.md#d-43) / Issue [#64](https://github.com/chialecode/delta/issues/64) 切换至纯 Rust NSH 干净桌面外壳，保留 M3 安装、更新、托盘与静音门禁基线）。本文保留项目的关键入口和上下文；具体事实以所链接正本为准。
 
-## 产品与投入重点
+## 产品定位与当前基线
 
-DELTA 是本地优先的个人资产账本和投资复盘工作台，覆盖美股、ETF、加密现货，后续逐步贯通训练与策略研究。
+DELTA 是本地优先的个人资产账本和投资复盘桌面工作台，目标覆盖美股、ETF、加密现货，并逐步贯通交易复盘、历史训练与策略研究。
 
-按 D-20，全项目**优先解决金融数据来源与本地自动化数据底座（M1），而不是先构建桌面 UI 应用**：
+按 [D-43](decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](decisions/0004-nsh-clean-shell.md)，全项目保持 **100% 纯 Rust（D-22）**，但已放弃此前基于 `gpui-kit` 的前端及 M1/M2/M4/M5 业务代码，收敛为当前干净的 3-crate 工作区与可执行外壳基线，再逐步按需重建业务能力：
 
-1. **M1（金融数据底座与账本核对核心）**：零桌面 GUI 依赖且按 [D-22](decisions/confirmed-decisions.md) **全项目 100% 纯 Rust 实现**，按 [D-23](decisions/confirmed-decisions.md) 聚焦用户主力平台（核心主力：**富途牛牛、欧易 OKX**；常用：**老虎证券、IBKR、长桥、嘉信、东方财富、币安**），构建 `delta-core`、`delta-data`、`delta-app`、`delta-cli`，打通美股/ETF（纯 Rust 直连 Yahoo Chart v8 / 东方财富美股日线免 Key 交叉核验，可选 Tiingo 官方 API）、加密现货（欧易 OKX 公开现货 REST + 币安公开行情镜像与归档）、法币/稳定币汇率（ECB/Frankfurter + Coinbase/Bitstamp/Kraken 真实 `USDT/USD`、`USDC/USD`）、交易日历（`XNYS`/`XNAS`/`CRYPTO_24_7`）及富途牛牛/欧易 OKX/IBKR/币安等账单导入与水位线自动增量同步。
-2. **M2（完整资产复盘桌面应用与 AI 证据问答）**：在 M1 数据底座跑通后，按 [D-21](decisions/confirmed-decisions.md) 与 [ADR-0003](decisions/0003-first-round-stack.md) 接入最新 **GPUI Kit（`0.8.x` / `0.9.x`）官方 `DockArea` + `DockSkin` + `Panel` + `DataTable` + `Card` 面板体系**（K 线面板配视口滑动窗口切片）及参考 Codex 官方源码的自研窄 Rust 模型客户端（D-08）。
-
-3. **M3～M5（安装更新、K 线训练与训练工作台，均已完成）**：M3 交付 Windows 安装包、版本与签名更新（D-31），M4 交付 K 线训练内核；按 [D-33](decisions/confirmed-decisions.md) 插入的 **M5 训练工作台**（PR #9 合并）默认以比特币训练，美股/ETF 与加密现货共用一套、不做期货，按 D-34 提供跨局练习账户、加密 4H/1H 与图上交易。策略研究顺延为 M6，扩展为 M7。
+1. **当前已建立（3-crate 干净 NSH 桌面外壳 + M3 工程基线）**：
+   - `crates/delta-app`：安装身份与版本推算、通道数据目录隔离与独占锁（D-26）、D-25 静音进程与窗口哨兵、单实例互斥量与本通道命名管道 IPC、DPAPI 加密凭据文件（D-32）、Ed25519 签名在线更新与文件级更新前数据备份/恢复。
+   - `crates/delta-desktop`（二进制 `delta`）：基于纯 Rust **`longbridge/nsh`**（`0.8`，经 `[patch.crates-io]` 暂锁 `rev 0b172b6e` 至 `0.8.2` 发布）与 **`longbridge/nsh-longbridge`**（`rev 6a78f98b`）的干净空白桌面页，保留 Win32 `Shell_NotifyIconW` 系统托盘常驻、关闭最小化到托盘与更新重启窗口状态恢复（D-36 / D-37）、图标与 `VERSIONINFO` 资源、`settings/layout.json` 持久化、`nsh-testing::Headless` 静音测试与 `--ui-smoke` / `--verification-resident` 门禁模式。
+   - `crates/delta-cli`：NSIS 3.13 按用户安装包构建（D-39 / D-40）、`install-dev` 本机开发版更新、Ed25519 发布签名演练（D-41）与 M3 阶段自动化门禁 `verify-stage --stage M3 --plan-version 1.0 --installer --ui-smoke`。
+2. **待逐步重建（目标与设计草案已保留）**：
+   - 金融数据来源底座与账本核心（M1）、复盘工作台与只读 AI 复盘（M2）、K 线训练与训练工作台（M4/M5）、策略研究（M6）与扩展能力（M7）。6 份业务设计文档保留为 `draft`，65 项需求与 33 项 AC 编号保持稳定；前期 M1～M5 阶段报告保留为历史 `reference`，不代表当前代码库已实现对应业务功能。
 
 ## 新接手时恢复哪些信息
 
@@ -21,12 +23,11 @@ DELTA 是本地优先的个人资产账本和投资复盘工作台，覆盖美�
 | 现在交付到哪里、下一步是什么 | `main` 上的代码、[逐需求追踪](delivery/traceability.json)、[Issues](https://github.com/chialecode/delta/issues) |
 | 什么已经确认、什么只是默认值 | [有效决定](decisions/confirmed-decisions.md) |
 | 用户决定、人工检查、外部配置与具体远端授权 | [`needs-user` issue](https://github.com/chialecode/delta/issues?q=is%3Aissue+label%3Aneeds-user) |
-| 开源缺陷与上游适配缺口 | [上游事项台账](decisions/open-questions.md)；返工与后续优化在 [Issues](https://github.com/chialecode/delta/issues) |
+| 开源缺陷与上游适配缺口 | [上游事项台账](decisions/open-questions.md)（含 NSH 上游跟踪 `OSS-13`～`OSS-17`）；返工与后续优化在 [Issues](https://github.com/chialecode/delta/issues) |
 | 做什么、何时验收 | [需求](requirements/product-requirements.md)、[路线与验收](engineering/delivery-plan.md) |
-| 金融含义、数据来源与恢复 | [金融规则](design/financial-engine.md)、[数据模型](design/data-model.md)、[系统架构](design/system-architecture.md) |
-| 模块如何共同服务 CLI、UI 和 AI | [统一接口](design/integration-contracts.md) |
-| AI 如何保存、压缩、恢复上下文 | [上下文状态](design/context-state-management.md)、[Rust 模型客户端](design/rust-model-client.md)、[AI 设计](design/ai-design.md) |
-| 为什么重评 GPUI 与选择现有数据源栈 | [选型](engineering/technology-selection.md)、[ADR-0003](decisions/0003-first-round-stack.md)、[2026-11-07 调研证据](evidence/2026-11-07-stack-and-data-research.md) |
+| 当前干净外壳、安装与更新架构 | [系统架构](design/system-architecture.md)、[数据与安全规则](dev-rules/data-and-security.md)、[仓库地图](dev-rules/repo-map.md) |
+| 后续业务重建设计草案（`draft`） | [金融规则](design/financial-engine.md)、[数据模型](design/data-model.md)、[统一接口](design/integration-contracts.md)、[AI 设计](design/ai-design.md)、[上下文状态](design/context-state-management.md)、[Rust 模型客户端](design/rust-model-client.md) |
+| 为什么切换至纯 Rust NSH 与平台栈选型 | [选型](engineering/technology-selection.md)、[ADR-0004](decisions/0004-nsh-clean-shell.md)、[2026-12-08 NSH PoC 证据](evidence/2026-12-08-nsh-poc.md)（历史参考：[ADR-0003](decisions/0003-first-round-stack.md)） |
 | 哪些结果有实证 | [证据索引](evidence/README.md)、[需求追踪](delivery/traceability.json) |
 
 ## 关键知识保留规则

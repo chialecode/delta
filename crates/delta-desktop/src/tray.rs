@@ -1,29 +1,20 @@
 //! Windows system tray icon (`Shell_NotifyIconW`), close-to-tray policy, and background/update
-//! window-state restoration (`D-36`, `D-37`).
+//! window-state restoration (`D-36`, `D-37`, `D-43`).
 //!
 //! Pure-Rust Win32 implementation using the workspace's existing `windows-sys` dependency (zero
 //! extra crates, zero sensitive PE imports). All interactive tray work (message sink, native
 //! right-click popup menu, `TaskbarCreated` re-registration) runs on a dedicated lightweight
-//! thread so opening the tray menu never blocks GPUI's UI loop. Automated verification modes
-//! (`--ui-smoke`, `--ui-bench`, `--verification-resident`, headless tests) never create a tray
-//! icon (`D-25`).
+//! thread so opening the tray menu never blocks the NSH UI loop. Automated verification modes
+//! (`--ui-smoke`, `--verification-resident`, headless tests) never create a tray icon (`D-25`).
 
 use std::sync::{
-    atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicIsize, Ordering},
     mpsc, Mutex,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::lock_or_recover;
-
-/// Win10 2004+ / Win11 DWM attribute controlling dark vs light native caption chrome.
-pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
-/// Pre-2004 Win10 fallback attribute for immersive dark mode.
-#[cfg(windows)]
-const DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY: u32 = 19;
-/// `FALSE` (`0`) keeps the native caption bar light to match DELTA's `ThemeMode::Light` workbench.
-pub(crate) const DWM_LIGHT_CAPTION_VALUE: i32 = 0;
 
 /// Action performed when the user clicks the main window close button (`X` / `Alt+F4`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -36,7 +27,7 @@ pub enum CloseAction {
     Quit,
 }
 
-/// Resolution of a window close request (`on_window_should_close`).
+/// Resolution of a window close request (`on_close_press`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseDecision {
     /// Cancel window destruction and hide the main window into the tray.
@@ -59,7 +50,7 @@ pub enum BackgroundStartupMode {
     MinimizedTaskbar,
 }
 
-/// Commands emitted from the tray thread to GPUI's foreground lifecycle tick.
+/// Commands emitted from the tray thread to the NSH foreground lifecycle handler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     ShowWindow,
@@ -157,20 +148,16 @@ fn truncate_utf16_units(text: &str, max_units: usize) -> String {
 
 static TRAY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HIDDEN_IN_TRAY: AtomicBool = AtomicBool::new(false);
-static EVER_SHOWN: AtomicBool = AtomicBool::new(false);
 static FORCE_EXIT: AtomicBool = AtomicBool::new(false);
 static USER_QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
-static MAIN_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
-static LAST_OS_APPEARANCE: AtomicU8 = AtomicU8::new(0);
 
 static TRAY_RECEIVER: Mutex<Option<mpsc::Receiver<TrayCommand>>> = Mutex::new(None);
 static TRAY_TOOLTIP: Mutex<String> = Mutex::new(String::new());
 static TRAY_DISPLAY_NAME: Mutex<String> = Mutex::new(String::new());
 static TRAY_THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
-/// RAII guard that removes the tray icon and joins the tray thread when `run_desktop_entrypoint`
-/// exits.
+/// RAII guard that removes the tray icon and joins the tray thread when the desktop host exits.
 pub(crate) struct InteractiveTrayGuard;
 
 impl Drop for InteractiveTrayGuard {
@@ -187,6 +174,10 @@ pub(crate) fn is_hidden_in_tray() -> bool {
     HIDDEN_IN_TRAY.load(Ordering::SeqCst)
 }
 
+pub(crate) fn set_hidden_in_tray(hidden: bool) {
+    HIDDEN_IN_TRAY.store(hidden, Ordering::SeqCst);
+}
+
 pub(crate) fn is_force_exiting() -> bool {
     FORCE_EXIT.load(Ordering::SeqCst)
 }
@@ -195,6 +186,7 @@ pub(crate) fn mark_force_exit() {
     FORCE_EXIT.store(true, Ordering::SeqCst);
 }
 
+#[allow(dead_code)]
 pub(crate) fn request_user_quit() {
     USER_QUIT_REQUESTED.store(true, Ordering::SeqCst);
 }
@@ -210,6 +202,7 @@ pub(crate) fn next_tray_command() -> Option<TrayCommand> {
 }
 
 /// Update the tray icon tooltip if the text changed since the last update.
+#[allow(dead_code)]
 pub(crate) fn sync_tooltip(active_work: Option<&str>) {
     if !is_active() {
         return;
@@ -230,12 +223,13 @@ pub(crate) fn sync_tooltip(active_work: Option<&str>) {
 }
 
 /// Start the Windows notification-area tray icon for an interactive desktop session.
-pub(crate) fn start_interactive_tray(display_name: &str) -> InteractiveTrayGuard {
+pub(crate) fn start_interactive_tray(
+    display_name: &str,
+    wake: Option<nsh_engine::HostChannel>,
+) -> InteractiveTrayGuard {
     FORCE_EXIT.store(false, Ordering::SeqCst);
     USER_QUIT_REQUESTED.store(false, Ordering::SeqCst);
     HIDDEN_IN_TRAY.store(false, Ordering::SeqCst);
-    EVER_SHOWN.store(false, Ordering::SeqCst);
-    MAIN_WINDOW_HWND.store(0, Ordering::SeqCst);
     *lock_or_recover(&TRAY_DISPLAY_NAME) = display_name.to_string();
     *lock_or_recover(&TRAY_TOOLTIP) = tray_tooltip_text(display_name, None);
 
@@ -248,7 +242,7 @@ pub(crate) fn start_interactive_tray(display_name: &str) -> InteractiveTrayGuard
         let name = display_name.to_string();
         if let Ok(handle) = std::thread::Builder::new()
             .name("delta-tray".into())
-            .spawn(move || win32::run_tray_thread(name, cmd_tx, ready_tx))
+            .spawn(move || win32::run_tray_thread(name, cmd_tx, wake, ready_tx))
         {
             *lock_or_recover(&TRAY_THREAD) = Some(handle);
             if let Ok((active, hwnd)) = ready_rx.recv_timeout(std::time::Duration::from_secs(5)) {
@@ -259,94 +253,11 @@ pub(crate) fn start_interactive_tray(display_name: &str) -> InteractiveTrayGuard
     }
     #[cfg(not(windows))]
     {
-        let _ = cmd_tx;
+        let _ = (cmd_tx, wake);
         TRAY_ACTIVE.store(false, Ordering::SeqCst);
     }
 
     InteractiveTrayGuard
-}
-
-/// Record the GPUI main window HWND, enforce a light native DWM caption frame, and set initial
-/// visibility right after `cx.open_window`.
-pub(crate) fn register_main_window(initially_shown: bool) {
-    EVER_SHOWN.store(initially_shown, Ordering::SeqCst);
-    HIDDEN_IN_TRAY.store(!initially_shown, Ordering::SeqCst);
-    LAST_OS_APPEARANCE.store(0, Ordering::SeqCst);
-    #[cfg(windows)]
-    {
-        let hwnd = win32::find_main_gpui_hwnd(TRAY_WINDOW_HWND.load(Ordering::SeqCst));
-        if hwnd != 0 {
-            MAIN_WINDOW_HWND.store(hwnd, Ordering::SeqCst);
-            let _ = win32::enforce_light_window_frame(hwnd);
-        }
-    }
-}
-
-/// Keep the native Windows caption bar light when the OS theme switches at runtime (GPUI's
-/// `ImmersiveColorSet` handler re-applies the OS appearance onto the HWND).
-pub(crate) fn sync_window_frame_for_appearance(appearance: gpui_kit::WindowAppearance) {
-    let encoded = match appearance {
-        gpui_kit::WindowAppearance::Light | gpui_kit::WindowAppearance::VibrantLight => 1u8,
-        gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark => 2u8,
-    };
-    if LAST_OS_APPEARANCE.swap(encoded, Ordering::SeqCst) == encoded {
-        return;
-    }
-    #[cfg(windows)]
-    {
-        let hwnd = resolve_main_hwnd();
-        if hwnd != 0 {
-            let _ = win32::enforce_light_window_frame(hwnd);
-        }
-    }
-}
-
-/// Hide the main GPUI window into the system tray (`SW_HIDE`, removes taskbar entry).
-pub(crate) fn hide_to_tray() -> bool {
-    if !is_active() {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        let hwnd = resolve_main_hwnd();
-        if hwnd == 0 {
-            return false;
-        }
-        win32::hide_window(hwnd);
-        HIDDEN_IN_TRAY.store(true, Ordering::SeqCst);
-        true
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
-/// Show (if hidden in tray or minimized on taskbar), activate, and refresh the main GPUI window.
-pub(crate) fn restore_main_window(window: &mut gpui_kit::Window) {
-    HIDDEN_IN_TRAY.store(false, Ordering::SeqCst);
-    let was_ever_shown = EVER_SHOWN.swap(true, Ordering::SeqCst);
-    #[cfg(windows)]
-    if was_ever_shown {
-        let hwnd = resolve_main_hwnd();
-        if hwnd != 0 {
-            win32::show_or_restore_window(hwnd);
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = was_ever_shown;
-    // When `!was_ever_shown` (first reveal from `--background` `show: false`), GPUI's
-    // `activate_window()` applies `initial_placement` (centered 1440x900 + `SW_SHOWNORMAL`)
-    // and activates in one step without flashing an unpositioned window.
-    window.activate_window();
-    #[cfg(windows)]
-    {
-        let hwnd = resolve_main_hwnd();
-        if hwnd != 0 {
-            let _ = win32::enforce_light_window_frame(hwnd);
-        }
-    }
-    window.refresh();
 }
 
 /// Remove the notification-area icon and stop the tray message thread. Idempotent.
@@ -365,56 +276,15 @@ pub(crate) fn dispose_active_tray() {
 }
 
 #[cfg(windows)]
-fn resolve_main_hwnd() -> isize {
-    let cached = MAIN_WINDOW_HWND.load(Ordering::SeqCst);
-    if cached != 0 && win32::is_window(cached) {
-        return cached;
-    }
-    let found = win32::find_main_gpui_hwnd(TRAY_WINDOW_HWND.load(Ordering::SeqCst));
-    if found != 0 {
-        MAIN_WINDOW_HWND.store(found, Ordering::SeqCst);
-    }
-    found
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WindowClassRole {
-    MainWindow,
-    Ignore,
-    FallbackCandidate,
-}
-
-fn classify_window_class(name: &str) -> WindowClassRole {
-    if matches!(name, "GpuiFast::Window" | "Zed::Window") {
-        WindowClassRole::MainWindow
-    } else if matches!(name, "GpuiFast::PlatformWindow" | "Zed::PlatformWindow")
-        || name.starts_with("DeltaTraySink_")
-    {
-        WindowClassRole::Ignore
-    } else {
-        WindowClassRole::FallbackCandidate
-    }
-}
-
-#[cfg(windows)]
 mod win32 {
-    use std::{
-        ffi::c_void,
-        sync::{
-            atomic::Ordering,
-            mpsc::{Sender, SyncSender},
-            OnceLock,
-        },
+    use std::sync::{
+        atomic::Ordering,
+        mpsc::{Sender, SyncSender},
     };
 
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        System::{
-            LibraryLoader::{
-                GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
-            },
-            Threading::GetCurrentProcessId,
-        },
+        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
                 Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -422,17 +292,14 @@ mod win32 {
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW, GetClientRect,
-                GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-                GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadImageW,
-                PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-                SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, ShowWindow,
+                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
+                GetWindowLongPtrW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW,
+                RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW,
                 TrackPopupMenuEx, TranslateMessage, UnregisterClassW, GWLP_USERDATA, HICON,
                 IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON,
-                SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-                TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION,
-                WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW,
-                WS_EX_TOOLWINDOW,
+                SM_CYSMICON, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+                WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+                WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
             },
         },
     };
@@ -455,6 +322,23 @@ mod win32 {
         taskbar_created_msg: u32,
         icon_added: bool,
         cmd_tx: Sender<TrayCommand>,
+        wake: Option<nsh_engine::HostChannel>,
+    }
+
+    impl TraySinkState {
+        fn send_command(&self, command: TrayCommand) {
+            let _ = self.cmd_tx.send(command);
+            if let Some(wake) = &self.wake {
+                let kind = match command {
+                    TrayCommand::ShowWindow => "show",
+                    TrayCommand::QuitApp => "quit",
+                };
+                let _ = wake.send(
+                    "delta.wake",
+                    serde_json::json!({"source": "tray", "command": kind}),
+                );
+            }
+        }
     }
 
     fn wide_nul(text: &str) -> Vec<u16> {
@@ -541,12 +425,8 @@ mod win32 {
             let _ = DestroyMenu(hmenu);
 
             match chosen as usize {
-                CMD_OPEN_WINDOW => {
-                    let _ = state.cmd_tx.send(TrayCommand::ShowWindow);
-                }
-                CMD_QUIT_APP => {
-                    let _ = state.cmd_tx.send(TrayCommand::QuitApp);
-                }
+                CMD_OPEN_WINDOW => state.send_command(TrayCommand::ShowWindow),
+                CMD_QUIT_APP => state.send_command(TrayCommand::QuitApp),
                 _ => {}
             }
         }
@@ -573,7 +453,7 @@ mod win32 {
                 if msg == WM_APP_TRAY {
                     let mouse_msg = (lparam as usize & 0xFFFF) as u32;
                     if matches!(mouse_msg, WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
-                        let _ = state.cmd_tx.send(TrayCommand::ShowWindow);
+                        state.send_command(TrayCommand::ShowWindow);
                         return 0;
                     }
                     if matches!(mouse_msg, WM_RBUTTONUP | WM_CONTEXTMENU) {
@@ -604,6 +484,7 @@ mod win32 {
                     if wparam != 0 {
                         FORCE_EXIT.store(true, Ordering::SeqCst);
                         remove_icon(hwnd, state);
+                        state.send_command(TrayCommand::QuitApp);
                     }
                     return 0;
                 } else if msg == WM_DESTROY {
@@ -623,6 +504,7 @@ mod win32 {
     pub(super) fn run_tray_thread(
         display_name: String,
         cmd_tx: Sender<TrayCommand>,
+        wake: Option<nsh_engine::HostChannel>,
         ready_tx: SyncSender<(bool, isize)>,
     ) {
         delta_app::apply_process_quiet_guards();
@@ -680,6 +562,7 @@ mod win32 {
                 taskbar_created_msg,
                 icon_added,
                 cmd_tx,
+                wake,
             });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
 
@@ -699,6 +582,7 @@ mod win32 {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn post_update_tip() {
         let hwnd = TRAY_WINDOW_HWND.load(Ordering::SeqCst);
         if hwnd != 0 {
@@ -714,147 +598,6 @@ mod win32 {
             unsafe {
                 let _ = PostMessageW(hwnd as HWND, WM_APP_SHUTDOWN, 0, 0);
             }
-        }
-    }
-
-    pub(super) fn is_window(hwnd: isize) -> bool {
-        hwnd != 0 && unsafe { IsWindow(hwnd as HWND) != 0 }
-    }
-
-    pub(super) fn hide_window(hwnd: isize) {
-        unsafe {
-            let _ = ShowWindow(hwnd as HWND, SW_HIDE);
-        }
-    }
-
-    pub(super) fn show_or_restore_window(hwnd: isize) {
-        unsafe {
-            if IsIconic(hwnd as HWND) != 0 {
-                let _ = ShowWindow(hwnd as HWND, SW_RESTORE);
-            } else if IsWindowVisible(hwnd as HWND) == 0 {
-                let _ = ShowWindow(hwnd as HWND, SW_SHOW);
-            }
-        }
-    }
-
-    type DwmSetWindowAttributeFn = unsafe extern "system" fn(
-        hwnd: HWND,
-        dw_attribute: u32,
-        pv_attribute: *const c_void,
-        cb_attribute: u32,
-    ) -> i32;
-
-    pub(super) fn resolve_dwm_set_window_attribute() -> Option<DwmSetWindowAttributeFn> {
-        static RESOLVED: OnceLock<Option<DwmSetWindowAttributeFn>> = OnceLock::new();
-        *RESOLVED.get_or_init(|| unsafe {
-            let dll_w = wide_nul("dwmapi.dll");
-            let mut module = GetModuleHandleW(dll_w.as_ptr());
-            if module.is_null() {
-                module = LoadLibraryExW(
-                    dll_w.as_ptr(),
-                    std::ptr::null_mut(),
-                    LOAD_LIBRARY_SEARCH_SYSTEM32,
-                );
-            }
-            if module.is_null() {
-                return None;
-            }
-            let proc = GetProcAddress(module, c"DwmSetWindowAttribute".as_ptr().cast::<u8>());
-            // SAFETY: `dwmapi.dll!DwmSetWindowAttribute` uses `extern "system"` ABI
-            // `(HWND, DWORD, LPCVOID, DWORD) -> HRESULT` (`i32`).
-            proc.map(|func| {
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, DwmSetWindowAttributeFn>(
-                    func,
-                )
-            })
-        })
-    }
-
-    /// Force `DWMWA_USE_IMMERSIVE_DARK_MODE = 0` on `hwnd` so the native Win11 caption bar stays
-    /// light above DELTA's light-only (`ThemeMode::Light`) workbench even on a dark OS.
-    pub(super) fn enforce_light_window_frame(hwnd: isize) -> bool {
-        if !is_window(hwnd) {
-            return false;
-        }
-        let Some(set_attr) = resolve_dwm_set_window_attribute() else {
-            return false;
-        };
-        let value: i32 = super::DWM_LIGHT_CAPTION_VALUE;
-        let size = std::mem::size_of::<i32>() as u32;
-        unsafe {
-            let hr = set_attr(
-                hwnd as HWND,
-                super::DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&value as *const i32).cast::<c_void>(),
-                size,
-            );
-            if hr >= 0 {
-                return true;
-            }
-            set_attr(
-                hwnd as HWND,
-                super::DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY,
-                (&value as *const i32).cast::<c_void>(),
-                size,
-            ) >= 0
-        }
-    }
-
-    pub(super) fn find_main_gpui_hwnd(exclude_hwnd: isize) -> isize {
-        struct Search {
-            pid: u32,
-            exclude: isize,
-            preferred: isize,
-            fallback: isize,
-        }
-        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
-            let _ = std::panic::catch_unwind(|| {
-                let search = &mut *(lparam as *mut Search);
-                let raw = hwnd as isize;
-                if raw == search.exclude {
-                    return;
-                }
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(hwnd, &mut pid);
-                if pid != search.pid {
-                    return;
-                }
-                let mut cls = [0u16; 64];
-                let len = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32).max(0) as usize;
-                let name = String::from_utf16_lossy(&cls[..len]);
-                match super::classify_window_class(&name) {
-                    super::WindowClassRole::MainWindow => {
-                        search.preferred = raw;
-                        return;
-                    }
-                    super::WindowClassRole::Ignore => return,
-                    super::WindowClassRole::FallbackCandidate => {}
-                }
-                if search.fallback == 0 {
-                    let mut bounds: RECT = std::mem::zeroed();
-                    if GetClientRect(hwnd, &mut bounds) != 0
-                        && bounds.right.saturating_sub(bounds.left) >= 600
-                        && bounds.bottom.saturating_sub(bounds.top) >= 400
-                    {
-                        search.fallback = raw;
-                    }
-                }
-            });
-            1
-        }
-        let mut search = Search {
-            pid: unsafe { GetCurrentProcessId() },
-            exclude: exclude_hwnd,
-            preferred: 0,
-            fallback: 0,
-        };
-        unsafe {
-            let _ = EnumWindows(Some(enum_proc), &mut search as *mut Search as LPARAM);
-        }
-        if search.preferred != 0 {
-            search.preferred
-        } else {
-            search.fallback
         }
     }
 }
@@ -945,8 +688,8 @@ mod tests {
     fn tray_tooltip_and_menu_labels_format_and_bound_utf16_length() {
         assert_eq!(tray_tooltip_text("DELTA", None), "DELTA");
         assert_eq!(
-            tray_tooltip_text("DELTA Dev", Some("同步进行中")),
-            "DELTA Dev · 同步进行中"
+            tray_tooltip_text("DELTA Dev", Some("检查更新中")),
+            "DELTA Dev · 检查更新中"
         );
         let long = "长".repeat(200);
         let bounded = tray_tooltip_text("DELTA", Some(&long));
@@ -960,44 +703,5 @@ mod tests {
             tray_menu_labels("DELTA Dev"),
             ("打开 DELTA Dev".to_string(), "退出 DELTA Dev".to_string())
         );
-    }
-
-    #[test]
-    fn window_class_classifier_matches_gpui_fast_and_ignores_sinks() {
-        assert_eq!(
-            classify_window_class("GpuiFast::Window"),
-            WindowClassRole::MainWindow
-        );
-        assert_eq!(
-            classify_window_class("Zed::Window"),
-            WindowClassRole::MainWindow
-        );
-        assert_eq!(
-            classify_window_class("GpuiFast::PlatformWindow"),
-            WindowClassRole::Ignore
-        );
-        assert_eq!(
-            classify_window_class("Zed::PlatformWindow"),
-            WindowClassRole::Ignore
-        );
-        assert_eq!(
-            classify_window_class("DeltaTraySink_1234"),
-            WindowClassRole::Ignore
-        );
-        assert_eq!(
-            classify_window_class("CustomWindow"),
-            WindowClassRole::FallbackCandidate
-        );
-    }
-
-    #[test]
-    fn dwm_light_frame_contract_and_dynamic_loader_guard_invalid_hwnd() {
-        assert_eq!(DWMWA_USE_IMMERSIVE_DARK_MODE, 20);
-        assert_eq!(DWM_LIGHT_CAPTION_VALUE, 0);
-        #[cfg(windows)]
-        {
-            assert!(win32::resolve_dwm_set_window_attribute().is_some());
-            assert!(!win32::enforce_light_window_frame(0));
-        }
     }
 }

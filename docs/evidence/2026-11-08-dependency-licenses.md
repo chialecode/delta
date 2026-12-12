@@ -44,6 +44,6 @@ SPDX 表达式按括号、AND、OR 与 WITH 解析；旧 Cargo `/` 语法作为 
 
 `libsqlite3-sys` 的绑定源码为 MIT；bundled SQLite 的许可来源为 [SQLite Public Domain](https://www.sqlite.org/copyright.html)，分发清单分别保留绑定版权与 SQLite 的来源声明。
 
-日历夹具引用 `exchange_calendars` 的 Apache-2.0 数据文件；出处与使用范围见 [PROVENANCE](../../tests/fixtures/PROVENANCE.md#1-交易日历夹具testsfixturescalendar)。行情数据的 `public_open` / `official_free_personal` / `unofficial_personal` 只是来源条款类别，不由代码许可授予再分发权。
+日历夹具引用 `exchange_calendars` 的 Apache-2.0 数据文件；出处与使用范围见 [PROVENANCE（D-43 前历史归档）](https://github.com/chialecode/delta/blob/ecdb9a2217e3f8cfb675ebd2933727a19271242a/tests/fixtures/PROVENANCE.md)。行情数据的 `public_open` / `official_free_personal` / `unofficial_personal` 只是来源条款类别，不由代码许可授予再分发权。
 
 官方 ccxt `=4.5.91` 是 `.local/poc/` 下的独立兼容性实验，不计入产品锁文件。其构建、依赖版本和 f64/栈边界见 [POC-D06](2026-11-08-ccxt-rust-poc.md)。
