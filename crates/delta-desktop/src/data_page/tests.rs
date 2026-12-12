@@ -13,19 +13,26 @@ use std::time::Duration;
 use chrono::{TimeZone, Utc};
 use delta_app::count_visible_windows_for_current_process;
 use delta_app::market_data::{
-    DatasetKey, DatasetSummary, ExchangeId, InstrumentInfo, MarketDataStore, MarketType, Timeframe,
+    Candle, DatasetKey, DatasetSummary, ExchangeId, InstrumentInfo, MarketDataStore, MarketType,
+    Timeframe,
 };
 use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
 use nsh_longbridge::{provide_theme_scope_with, theme::ScopeTokens};
 use nsh_testing::Headless;
 
-use crate::data_page::datasets::matches_dataset_search;
+use crate::data_page::datasets::{
+    filter_datasets, format_compact_coverage, format_short_utc_timestamp, matches_dataset_search,
+    MarketFilter,
+};
 use crate::data_page::filters::{
     build_kline_query, convert_symbol_for_market, format_count_with_commas,
     format_download_summary, parse_custom_date_range, quick_pick_symbols, DateRangeKind,
 };
-use crate::data_page::{compute_storage_breakdown, data_page, data_right_tool};
+use crate::data_page::preview::{
+    build_preview_data, format_change_pct, period_high_low, PREVIEW_ROW_LIMIT,
+};
+use crate::data_page::{compute_storage_breakdown, data_page, data_right_tool, resolve_inspected};
 use crate::settings::{ActivePage, RightSidebarTool, ShellLayoutConfig};
 use crate::state::WorkspaceState;
 
@@ -248,6 +255,37 @@ static E2E_CFG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
 static ERR_CFG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
 static CUSTOM_CFG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
 static CANCEL_CFG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
+static PREVIEW_CFG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
+static FILTER_CFG: Mutex<Option<HarnessConfig>> = Mutex::new(None);
+
+#[component]
+fn DataPagePreviewRoot() -> impl IntoElement {
+    let cfg = PREVIEW_CFG.lock().unwrap().clone().expect("preview cfg");
+    render_harness(cfg)
+}
+
+#[component]
+fn DataPageFilterRoot() -> impl IntoElement {
+    let cfg = FILTER_CFG.lock().unwrap().clone().expect("filter cfg");
+    render_harness(cfg)
+}
+
+fn test_candle(open_time_ms: i64, close: f64) -> Candle {
+    Candle {
+        open_time_ms,
+        open: close - 5.0,
+        high: close + 20.0,
+        low: close - 30.0,
+        close,
+        volume: 10.0,
+        quote_volume: close * 10.0,
+    }
+}
+
+/// Tree-order position of an exact on-screen text.
+fn text_pos(app: &Headless, value: &str) -> Option<usize> {
+    app.screen().texts().iter().position(|t| *t == value)
+}
 
 #[component]
 fn DataPageE2ERoot() -> impl IntoElement {
@@ -655,7 +693,7 @@ fn data_page_end_to_end_download_activity_open_in_chart_and_delete_headless() {
     app.wait_for(&open_sel)
         .expect("dataset row visible again after clearing search");
 
-    // Clicking "更新" pre-fills filter and re-runs download cleanly.
+    // Clicking "增量" runs a one-click incremental catch-up update cleanly.
     app.press(&refresh_sel)
         .expect("press refresh dataset button");
     app.wait_for("id:data-download-success")
@@ -888,4 +926,336 @@ fn quick_pick_symbols_filters_partial_input_while_keeping_curated_on_exact_match
 
     let none = quick_pick_symbols(ExchangeId::Okx, MarketType::Spot, Some(&online), "zzzz");
     assert!(none.is_empty());
+}
+
+#[test]
+fn preview_slices_stats_market_filter_and_selection_helpers() {
+    let base = Utc
+        .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    let step = Timeframe::M15.millis();
+    let candles: Vec<Candle> = (0..120)
+        .map(|i| test_candle(base + i * step, 100.0 + i as f64))
+        .collect();
+
+    let data = build_preview_data(&candles, PREVIEW_ROW_LIMIT);
+    assert_eq!(data.total, 120);
+    assert_eq!(data.latest.len(), 50);
+    assert_eq!(data.earliest.len(), 50);
+    // `最新 50 条` is newest-first; `最早 50 条` is oldest-first.
+    assert_eq!(data.latest[0].candle.open_time_ms, base + 119 * step);
+    assert_eq!(data.latest[49].candle.open_time_ms, base + 70 * step);
+    assert_eq!(data.earliest[0].candle.open_time_ms, base);
+    assert_eq!(data.earliest[49].candle.open_time_ms, base + 49 * step);
+    // First stored bar has no previous close; later bars compare with the previous close.
+    assert_eq!(data.earliest[0].change_pct, None);
+    let pct = data.earliest[1].change_pct.unwrap();
+    assert!((pct - 1.0).abs() < 1e-9, "101 vs 100 => +1%");
+    assert_eq!(data.high, Some(219.0 + 20.0));
+    assert_eq!(data.low, Some(100.0 - 30.0));
+    assert_eq!(period_high_low(&[]), None);
+    let empty = build_preview_data(&[], PREVIEW_ROW_LIMIT);
+    assert!(empty.latest.is_empty() && empty.earliest.is_empty());
+    assert_eq!(format_change_pct(Some(1.234)), "+1.23%");
+    assert_eq!(format_change_pct(Some(-0.5)), "-0.50%");
+    assert_eq!(format_change_pct(None), "-");
+    assert_eq!(format_change_pct(Some(f64::NAN)), "-");
+
+    let summary = |market: MarketType, symbol: &str| DatasetSummary {
+        key: DatasetKey::new(ExchangeId::Okx, market, symbol, Timeframe::M15).unwrap(),
+        candle_count: 10,
+        first_open_time_ms: base,
+        last_open_time_ms: base + 9 * step,
+        updated_at_ms: base,
+        file_size_bytes: 1_000,
+        source_endpoint: "https://www.okx.com".into(),
+        latest_close: Some(101.0),
+        prev_close: Some(100.0),
+        change_pct: Some(1.0),
+    };
+    let list = vec![
+        summary(MarketType::Spot, "BTC-USDT"),
+        summary(MarketType::Swap, "ETH-USDT-SWAP"),
+    ];
+    assert_eq!(filter_datasets(&list, "", MarketFilter::All).len(), 2);
+    let swaps = filter_datasets(&list, "", MarketFilter::Swap);
+    assert_eq!(swaps.len(), 1);
+    assert_eq!(swaps[0].key.symbol, "ETH-USDT-SWAP");
+    assert_eq!(filter_datasets(&list, "eth", MarketFilter::Spot).len(), 0);
+    assert_eq!(filter_datasets(&list, "btc", MarketFilter::Spot).len(), 1);
+
+    // Inspector keeps an existing selection and falls back to the first dataset otherwise.
+    assert_eq!(
+        resolve_inspected(Some(&list[1].key), &list),
+        Some(list[1].key.clone())
+    );
+    let gone = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "SOL-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_inspected(Some(&gone), &list),
+        Some(list[0].key.clone())
+    );
+    assert_eq!(resolve_inspected(None, &list), Some(list[0].key.clone()));
+    assert_eq!(resolve_inspected(None, &[]), None);
+    assert_eq!(
+        format_compact_coverage(base, base + 9 * step),
+        "01-01 00:00 ~ 01-01 02:15"
+    );
+}
+
+#[test]
+fn data_page_master_detail_preview_toggle_and_incremental_update_headless() {
+    let _headless_guard = DATA_PAGE_HEADLESS_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = TempTestDir::new("preview");
+    let now_ms = Utc::now().timestamp_millis();
+    let step = Timeframe::M15.millis();
+    let latest_closed = Timeframe::M15.floor_ms(now_ms) - step;
+    let bars: Vec<i64> = (0..4).map(|i| latest_closed - i * step).collect();
+    let newest = bars[0];
+    let serve_newest = Arc::new(AtomicBool::new(false));
+    let serve_newest_c = Arc::clone(&serve_newest);
+    let bars_c = bars.clone();
+
+    // Initial download serves bars[1..]; once `serve_newest` flips, the incremental update also
+    // receives the newest confirmed bar.
+    let server = LoopbackOkxMock::start(move |target, _| {
+        let after = parse_query_params(target)
+            .get("after")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(i64::MAX);
+        if after <= bars_c[0] {
+            return MockHttpResponse::ok_json(r#"{"code":"0","msg":"","data":[]}"#.to_string());
+        }
+        let include_newest = serve_newest_c.load(Ordering::SeqCst);
+        let rows: Vec<String> = bars_c
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| include_newest || *i > 0)
+            .map(|(i, &ts)| okx_candle_row(ts, 95_000.0 - (i as f64) * 50.0))
+            .collect();
+        MockHttpResponse::ok_json(format!(
+            r#"{{"code":"0","msg":"","data":[{}]}}"#,
+            rows.join(",")
+        ))
+    });
+
+    let observed = Arc::new(Mutex::new(ObservedWorkspace::default()));
+    *PREVIEW_CFG.lock().unwrap() = Some(HarnessConfig {
+        data_dir: dir.path.clone(),
+        base_url: Some(server.base_url.clone()),
+        observed: Arc::clone(&observed),
+    });
+
+    let mut app = Headless::start(EngineConfig::new(Root::of::<DataPagePreviewRoot>()))
+        .expect("headless NSH engine starts");
+    app.set_viewport(size(px(1280.0), px(800.0)))
+        .expect("set viewport 1280x800");
+
+    app.wait_for("id:data-preview-empty")
+        .expect("detail inspector prompts to select a dataset");
+    app.press("id:data-download-btn").expect("press download");
+    app.wait_for("id:data-download-success")
+        .expect("download completes");
+
+    // Newly downloaded dataset is auto-selected and its real candles fill the preview table.
+    app.wait_for("id:data-preview-table")
+        .expect("preview table shows for auto-selected dataset");
+    for ts in &bars[1..] {
+        app.wait_for(&format!("id:data-preview-row-{ts}"))
+            .expect("stored candle row rendered");
+    }
+    assert_eq!(
+        app.screen().count(&format!("id:data-preview-row-{newest}")),
+        Ok(0)
+    );
+    assert!(app.screen().shows("BTC-USDT"));
+    assert!(app
+        .screen()
+        .selected("id:data-preview-latest-btn")
+        .expect("latest slice selected state"));
+
+    let newer = format_short_utc_timestamp(bars[1]);
+    let older = format_short_utc_timestamp(bars[3]);
+    let order = |app: &Headless| {
+        (
+            text_pos(app, &newer).expect("newer row text"),
+            text_pos(app, &older).expect("older row text"),
+        )
+    };
+    let (n, o) = order(&app);
+    assert!(n < o, "最新 50 条 lists newest first");
+
+    app.press("id:data-preview-earliest-btn")
+        .expect("switch to earliest slice");
+    assert!(app
+        .screen()
+        .selected("id:data-preview-earliest-btn")
+        .expect("earliest slice selected state"));
+    let (n, o) = order(&app);
+    assert!(o < n, "最早 50 条 lists oldest first");
+
+    app.press("id:data-preview-latest-btn")
+        .expect("switch back to latest slice");
+    let (n, o) = order(&app);
+    assert!(n < o);
+
+    // One-click incremental update merges the newest bar and refreshes the preview.
+    serve_newest.store(true, Ordering::SeqCst);
+    app.press("id:data-preview-update-btn")
+        .expect("press incremental update");
+    app.wait_for(&format!("id:data-preview-row-{newest}"))
+        .expect("newest bar merged into preview");
+    app.wait_for("id:data-download-success")
+        .expect("incremental update completes");
+    assert_eq!(app.screen().count("id:data-preview-action-error"), Ok(0));
+    let newest_pos = text_pos(&app, &format_short_utc_timestamp(newest)).expect("newest row");
+    assert!(newest_pos < text_pos(&app, &newer).expect("newer row"));
+    assert!(app.screen().texts().iter().any(|t| t.contains("增量更新")));
+
+    let key = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    let stored = MarketDataStore::new(&dir.path)
+        .load_candles(&key, None, None)
+        .unwrap();
+    assert_eq!(stored.len(), 4);
+    assert!(observed.lock().unwrap().activity_count >= 2);
+
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+    *PREVIEW_CFG.lock().unwrap() = None;
+}
+
+#[test]
+fn data_page_market_filter_kpi_strip_and_collapsible_config_pane_headless() {
+    let _headless_guard = DATA_PAGE_HEADLESS_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = TempTestDir::new("filter_kpi");
+    let base = Utc
+        .with_ymd_and_hms(2025, 1, 1, 0, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    let spot = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    let swap = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Swap,
+        "ETH-USDT-SWAP",
+        Timeframe::H1,
+    )
+    .unwrap();
+    let store = MarketDataStore::new(&dir.path);
+    let spot_bars: Vec<Candle> = (0..3)
+        .map(|i| test_candle(base + i * Timeframe::M15.millis(), 95_000.0 + i as f64))
+        .collect();
+    let swap_bars: Vec<Candle> = (0..2)
+        .map(|i| test_candle(base + i * Timeframe::H1.millis(), 3_300.0 - i as f64))
+        .collect();
+    store
+        .merge_and_save(&spot, &spot_bars, "loopback-fixture")
+        .expect("seed spot dataset");
+    store
+        .merge_and_save(&swap, &swap_bars, "loopback-fixture")
+        .expect("seed swap dataset");
+
+    let observed = Arc::new(Mutex::new(ObservedWorkspace::default()));
+    *FILTER_CFG.lock().unwrap() = Some(HarnessConfig {
+        data_dir: dir.path.clone(),
+        base_url: None,
+        observed: Arc::clone(&observed),
+    });
+
+    let mut app = Headless::start(EngineConfig::new(Root::of::<DataPageFilterRoot>()))
+        .expect("headless NSH engine starts");
+    app.set_viewport(size(px(960.0), px(600.0)))
+        .expect("set compact 960x600 viewport");
+
+    let spot_row = format!("id:dataset-row-{}", spot.id());
+    let swap_row = format!("id:dataset-row-{}", swap.id());
+    app.wait_for("id:data-kpi-strip").expect("kpi strip mounts");
+    app.wait_for(&spot_row).expect("spot row");
+    app.wait_for(&swap_row).expect("swap row");
+    assert!(app.screen().shows("2 个"), "KPI dataset count");
+    assert!(app.screen().shows("5"), "KPI total candle count");
+    assert!(app
+        .screen()
+        .selected("id:data-filter-market-all")
+        .expect("all filter selected"));
+
+    // Market filter pills narrow the Master list.
+    app.press("id:data-filter-market-swap")
+        .expect("swap filter");
+    assert_eq!(app.screen().count(&spot_row), Ok(0));
+    assert_eq!(app.screen().count(&swap_row), Ok(1));
+    app.press("id:data-filter-market-spot")
+        .expect("spot filter");
+    assert_eq!(app.screen().count(&spot_row), Ok(1));
+    assert_eq!(app.screen().count(&swap_row), Ok(0));
+    app.press("id:data-filter-market-all").expect("all filter");
+    assert_eq!(app.screen().count(&swap_row), Ok(1));
+
+    // Clicking a row inspects that dataset's real candles.
+    app.press(&swap_row).expect("select swap row");
+    for c in &swap_bars {
+        app.wait_for(&format!("id:data-preview-row-{}", c.open_time_ms))
+            .expect("swap candle previewed");
+    }
+    assert!(app.screen().shows("ETH-USDT-SWAP"));
+
+    // Search filter with no match, then clear.
+    app.type_text("id:data-datasets-search", "zzz")
+        .expect("type search");
+    app.wait_for("id:data-datasets-no-match")
+        .expect("no-match state");
+    app.press("id:data-datasets-clear-search")
+        .expect("clear filters");
+    app.wait_for(&spot_row).expect("rows return after clearing");
+
+    // Collapse and expand the left config pane at 960x600.
+    let pane_width = |app: &Headless| {
+        app.screen()
+            .layout("id:data-workspace-pane")
+            .expect("layout query")
+            .expect("workspace pane laid out")
+            .bounds
+            .size
+            .width
+    };
+    assert_eq!(app.screen().count("id:data-filter-panel"), Ok(1));
+    let open_width = pane_width(&app);
+    app.press("id:data-toggle-config-btn")
+        .expect("collapse config pane");
+    app.wait_for_gone("id:data-filter-panel", Duration::from_secs(2))
+        .expect("config pane hidden");
+    assert!(
+        pane_width(&app) > open_width,
+        "workspace widens when collapsed"
+    );
+    app.wait_for("id:data-kpi-strip").expect("kpi strip stays");
+    app.press("id:data-toggle-config-btn")
+        .expect("expand config pane");
+    app.wait_for("id:data-filter-panel")
+        .expect("config pane visible again");
+    app.wait_for("id:data-download-btn")
+        .expect("download action back in sticky footer");
+
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+    *FILTER_CFG.lock().unwrap() = None;
 }

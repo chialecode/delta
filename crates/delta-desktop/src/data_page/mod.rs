@@ -1,27 +1,29 @@
-//! Data page (`DataPage`) and page-scoped right-sidebar tools (`DataRightTool`) for filtering &
-//! downloading OKX K-line data and managing local channel-isolated datasets.
+//! Data page (`DataPage`): a 2-pane Master-Detail workbench (collapsible left download config +
+//! right KPI strip, local dataset list, and OHLCV preview inspector), plus page-scoped
+//! right-sidebar tools (`DataRightTool`).
 
 pub mod datasets;
 pub mod download;
 pub mod filters;
+pub mod preview;
 
 #[cfg(test)]
 mod tests;
 
-use delta_app::market_data::{DatasetSummary, MarketType, Timeframe};
+use delta_app::market_data::{DatasetKey, DatasetSummary, MarketType, Timeframe};
 use nsh_core::prelude::*;
-use nsh_longbridge::{
-    badge, button, progress, scroll_area, separator, theme, theme::semantic, BadgeVariant,
-    ButtonVariant, PressEvent as UiPressEvent, ScrollAreaOrientation, Size as UiSize,
-};
+use nsh_longbridge::{badge, progress, separator, theme, theme::semantic, BadgeVariant};
 
-use crate::data_page::datasets::{format_short_utc_timestamp, render_datasets_panel};
+use crate::data_page::datasets::{
+    format_short_utc_timestamp, render_datasets_panel, render_kpi_strip, MarketFilter,
+};
 use crate::data_page::filters::{
     format_count_with_commas, market_type_label, render_filter_and_download_panel, FilterFormState,
 };
-use crate::icons::{icon_activity, icon_refresh, icon_storage};
+use crate::data_page::preview::render_preview_panel;
+use crate::icons::{icon_activity, icon_storage};
 use crate::settings::{RightSidebarTool, ShellLayoutConfig};
-use crate::state::{format_bytes, WorkspaceState};
+use crate::state::{format_bytes, DownloadOutcome, WorkspaceState};
 
 /// Props for [`DataRightTool`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -95,7 +97,44 @@ pub fn compute_storage_breakdown(datasets: &[DatasetSummary]) -> StorageBreakdow
     }
 }
 
-/// Main Data page: K-line download filter controls, live download progress, and local dataset list.
+/// Page-local reactive UI state of the Data workbench (`Copy` handle of NSH signals).
+#[derive(Clone, Copy)]
+pub struct DataPageUi {
+    /// Dataset shown in the Detail inspector.
+    pub inspected: Signal<Option<DatasetKey>>,
+    /// Whether the left download config pane is expanded.
+    pub config_open: Signal<bool>,
+    pub search: Signal<String>,
+    pub market_filter: Signal<MarketFilter>,
+    /// Last error from an incremental-update action.
+    pub action_error: Signal<Option<String>>,
+}
+
+impl DataPageUi {
+    pub fn new(initial: Option<DatasetKey>) -> Self {
+        Self {
+            inspected: signal(initial),
+            config_open: signal(true),
+            search: signal(String::new()),
+            market_filter: signal(MarketFilter::All),
+            action_error: signal(None),
+        }
+    }
+}
+
+/// Pick the dataset the inspector should show: keep `current` while it still exists, otherwise
+/// fall back to the first listed dataset.
+pub fn resolve_inspected(
+    current: Option<&DatasetKey>,
+    datasets: &[DatasetSummary],
+) -> Option<DatasetKey> {
+    match current {
+        Some(key) if datasets.iter().any(|ds| &ds.key == key) => Some(key.clone()),
+        _ => datasets.first().map(|ds| ds.key.clone()),
+    }
+}
+
+/// Main Data page: collapsible left config pane + right Master (datasets) / Detail (preview).
 #[component]
 pub fn DataPage() -> impl IntoElement {
     let workspace = use_context::<WorkspaceState>().unwrap_or_else(|| {
@@ -106,11 +145,30 @@ pub fn DataPage() -> impl IntoElement {
 
     let t = theme();
     let form = FilterFormState::new();
+    let ui = DataPageUi::new(workspace.selected_dataset.get_untracked());
+
+    // Keep the inspector pointed at an existing dataset (first one when unset or deleted).
+    effect(move || {
+        let datasets = workspace.datasets.get();
+        let current = untracked(|| ui.inspected.try_get()).flatten();
+        let next = resolve_inspected(current.as_ref(), &datasets);
+        if next != current {
+            let _ = ui.inspected.try_set(next);
+        }
+    });
+    // Jump to a freshly downloaded / updated dataset.
+    effect(move || {
+        if let Some(DownloadOutcome::Success { summary, .. }) =
+            workspace.last_download_outcome.get()
+        {
+            let _ = ui.inspected.try_set(Some(summary.key));
+        }
+    });
 
     view()
         .test_id("delta-data-page")
         .flex()
-        .flex_col()
+        .flex_row()
         .flex_1()
         .w_full()
         .h_full()
@@ -118,73 +176,22 @@ pub fn DataPage() -> impl IntoElement {
         .min_h(px(0.0))
         .bg(move || t.color(semantic::BACKGROUND))
         .text_color(move || t.color(semantic::FOREGROUND))
-        // Header Bar
+        .child(when(
+            move || ui.config_open.get(),
+            move || render_filter_and_download_panel(workspace, form),
+        ))
         .child(
             view()
+                .test_id("data-workspace-pane")
                 .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .px(px(20.0))
-                .py(px(14.0))
-                .border_b(px(1.0))
-                .border_color(move || t.color(semantic::BORDER))
-                .bg(move || t.color(semantic::CARD))
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .min_w(px(0.0))
-                        .child(
-                            text("K 线数据管理")
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(
-                            text("OKX 公开市场历史 K 线 · 按构建通道隔离本地存储（market_data/）")
-                                .text_xs()
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        ),
-                )
-                .child(
-                    button()
-                        .test_id("data-refresh-btn")
-                        .variant(ButtonVariant::Outline)
-                        .size(UiSize::Sm)
-                        .on_press(move |_e: &UiPressEvent| {
-                            workspace.refresh_datasets();
-                        })
-                        .child(
-                            view()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(icon_refresh(13.0))
-                                .child(text("刷新列表")),
-                        ),
-                ),
-        )
-        // Scrollable multi-part workspace body
-        .child(
-            scroll_area()
-                .orientation(ScrollAreaOrientation::Vertical)
+                .flex_col()
                 .flex_1()
-                .w_full()
+                .h_full()
+                .min_w(px(0.0))
                 .min_h(px(0.0))
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.0))
-                        .p(px(20.0))
-                        .w_full()
-                        .min_w(px(0.0))
-                        .child(render_filter_and_download_panel(workspace, form))
-                        .child(render_datasets_panel(workspace, form)),
-                ),
+                .child(render_kpi_strip(workspace, ui))
+                .child(render_datasets_panel(workspace, ui))
+                .child(render_preview_panel(workspace, ui)),
         )
 }
 

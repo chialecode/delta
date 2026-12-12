@@ -1,5 +1,5 @@
 //! K-line query filters, date-range parsing/validation, online instrument loader, and the
-//! Filter & Download panel for the Data page.
+//! collapsible left config pane (form + sticky download footer) of the Data workbench.
 
 use chrono::{Duration as ChronoDuration, NaiveDate, TimeZone, Utc};
 use delta_app::market_data::{
@@ -8,8 +8,8 @@ use delta_app::market_data::{
 };
 use nsh_core::prelude::*;
 use nsh_longbridge::{
-    badge, button, input, separator, theme, theme::semantic, BadgeVariant, ButtonVariant,
-    PressEvent as UiPressEvent, Size as UiSize,
+    badge, button, input, scroll_area, theme, theme::semantic, BadgeVariant, ButtonVariant,
+    PressEvent as UiPressEvent, ScrollAreaOrientation, Size as UiSize,
 };
 
 use crate::data_page::download::render_download_status;
@@ -445,7 +445,8 @@ pub(crate) fn quick_pick_symbols(
     out
 }
 
-/// Render Part A: Filter & Download Panel (`test_id("data-filter-panel")`).
+/// Render the 288px collapsible left config pane (`test_id("data-filter-panel")`): header with
+/// market toggle, scrollable form, and a sticky footer holding the download action and status.
 pub fn render_filter_and_download_panel(
     workspace: WorkspaceState,
     form: FilterFormState,
@@ -463,348 +464,262 @@ pub fn render_filter_and_download_panel(
     let form_has_error =
         computed(move || symbol_err.get().is_some() || custom_date_err.get().is_some());
 
-    view()
-        .test_id("data-filter-panel")
+    let form_body = view()
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .p(px(16.0))
+        .p(px(12.0))
         .w_full()
-        .min_w(px(0.0))
-        .rounded(px(10.0))
-        .border(px(1.0))
-        .border_color(move || t.color(semantic::BORDER))
-        .bg(move || t.color(semantic::CARD))
-        // Panel header
-        .child(
-            view()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            text("筛选与下载 K 线")
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(
-                            text("选择交易所、市场类型、交易对、周期与时间范围，下载后自动去重合并到本地。")
-                                .text_xs()
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        ),
-                )
-                .child(
-                    badge()
-                        .variant(BadgeVariant::Outline)
-                        .child("OKX Public v5"),
-                ),
-        )
-        // Row 1: Exchange + Market Type + Symbol input
-        .child(
-            view()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_end()
-                .gap(px(14.0))
-                .w_full()
-                // Exchange selector
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            text("交易所")
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        )
-                        .child(render_exchange_row(form)),
-                )
-                // Market type segmented toggle
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(
-                            text("市场类型")
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        )
-                        .child(render_market_type_toggle(form)),
-                )
-                // Symbol input + load online instruments button
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w(px(220.0))
-                        .gap(px(6.0))
-                        .child(
-                            text("交易对 / 标的")
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        )
-                        .child(
-                            view()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .w_full()
-                                .child(
-                                    view()
-                                        .flex_1()
-                                        .min_w(px(130.0))
-                                        .child(
-                                            input()
-                                                .test_id("data-symbol-input")
-                                                .size(UiSize::Sm)
-                                                .value(move || {
-                                                    Some(SharedString::from(form.symbol.get()))
-                                                })
-                                                .placeholder(Some(SharedString::from(
-                                                    "例如 BTC-USDT",
-                                                )))
-                                                .accessibility_label(Some(SharedString::from(
-                                                    "交易对",
-                                                )))
-                                                .invalid(move || symbol_err.get().is_some())
-                                                .on_change(move |val: &String| {
-                                                    form.symbol.set(val.clone());
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    button()
-                                        .test_id("data-load-instruments-btn")
-                                        .variant(ButtonVariant::Outline)
-                                        .size(UiSize::Sm)
-                                        .loading(move || form.loading_instruments.get())
-                                        .disabled(move || form.loading_instruments.get())
-                                        .on_press(move |_e: &UiPressEvent| {
-                                            form.load_online_instruments(workspace);
-                                        })
-                                        .child(text(move || {
-                                            if form.loading_instruments.get() {
-                                                "加载中..."
-                                            } else {
-                                                "加载在线列表"
-                                            }
-                                        })),
-                                ),
-                        ),
-                ),
-        )
-        // Quick-pick symbol chips + online fetch status
-        .child(render_quick_pick_chips(form))
-        // Inline symbol error if present
-        .child(when(
-            move || symbol_err.get().is_some(),
-            move || {
-                view()
-                    .test_id("data-symbol-error")
-                    .child(
-                        text(move || symbol_err.get().unwrap_or_default())
-                            .text_xs()
-                            .text_color(move || t.color(semantic::DESTRUCTIVE)),
-                    )
-            },
-        ))
-        // Row 2: Timeframe pill bar
-        .child(
+        .child(section(
+            "标的 / 交易对",
             view()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(
-                    text("K 线周期")
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                )
-                .child(render_timeframe_pills(form)),
-        )
-        // Row 3: Date range preset pills + conditional custom UTC date inputs
+                .child(render_symbol_row(workspace, form, symbol_err))
+                .child(when(
+                    move || symbol_err.get().is_some(),
+                    move || {
+                        view().test_id("data-symbol-error").child(
+                            text(move || symbol_err.get().unwrap_or_default())
+                                .text_xs()
+                                .text_color(move || t.color(semantic::DESTRUCTIVE)),
+                        )
+                    },
+                ))
+                .child(render_quick_pick_chips(form)),
+        ))
+        .child(section("K 线周期", render_timeframe_grid(form)))
+        .child(section(
+            "时间范围",
+            view()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(render_date_range_grid(form))
+                .child(when(
+                    move || form.range_kind.get() == DateRangeKind::Custom,
+                    move || render_custom_date_inputs(form, custom_date_err),
+                )),
+        ));
+
+    view()
+        .test_id("data-filter-panel")
+        .flex()
+        .flex_col()
+        .w(px(288.0))
+        .flex_shrink_0()
+        .h_full()
+        .min_h(px(0.0))
+        .bg(move || t.color(semantic::CARD))
+        .border_r(px(1.0))
+        .border_color(move || t.color(semantic::BORDER))
+        // Header: title + exchange badge + Spot/Swap segmented toggle
         .child(
             view()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
+                .flex_shrink_0()
+                .px(px(12.0))
+                .py(px(10.0))
+                .border_b(px(1.0))
+                .border_color(move || t.color(semantic::BORDER))
                 .child(
-                    text("时间范围")
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
+                    view()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(text("下载配置").text_sm().font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            badge()
+                                .variant(BadgeVariant::Outline)
+                                .child(text(move || form.exchange.get().display_name())),
+                        ),
                 )
-                .child(render_date_range_pills(form))
-                .child(when(
-                    move || form.range_kind.get() == DateRangeKind::Custom,
-                    move || render_custom_date_inputs(form, custom_date_err),
-                )),
+                .child(render_market_type_toggle(form)),
         )
-        .child(separator())
-        // Download Summary & Action Bar
+        // Scrollable middle form
+        .child(
+            scroll_area()
+                .orientation(ScrollAreaOrientation::Vertical)
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .child(form_body),
+        )
+        // Sticky footer: summary, primary download action, live progress & outcome
         .child(
             view()
                 .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .w_full()
+                .flex_col()
+                .gap(px(8.0))
+                .flex_shrink_0()
+                .p(px(12.0))
+                .border_t(px(1.0))
+                .border_color(move || t.color(semantic::BORDER))
                 .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(220.0))
-                        .test_id("data-download-summary")
-                        .child(
-                            text(move || {
-                                format_download_summary(
-                                    form.exchange.get(),
-                                    form.market_type.get(),
-                                    &form.symbol.get(),
-                                    form.timeframe.get(),
-                                    form.range_kind.get(),
-                                    &form.custom_start.get(),
-                                    &form.custom_end.get(),
-                                    Utc::now().timestamp_millis(),
-                                )
-                            })
-                            .text_xs()
-                            .text_color(move || {
-                                if form_has_error.get() {
-                                    t.color(semantic::DESTRUCTIVE)
-                                } else {
-                                    t.color(semantic::MUTED_FOREGROUND)
-                                }
-                            }),
-                        ),
+                    view().test_id("data-download-summary").child(
+                        text(move || {
+                            format_download_summary(
+                                form.exchange.get(),
+                                form.market_type.get(),
+                                &form.symbol.get(),
+                                form.timeframe.get(),
+                                form.range_kind.get(),
+                                &form.custom_start.get(),
+                                &form.custom_end.get(),
+                                Utc::now().timestamp_millis(),
+                            )
+                        })
+                        .text_xs()
+                        .text_color(move || {
+                            if form_has_error.get() {
+                                t.color(semantic::DESTRUCTIVE)
+                            } else {
+                                t.color(semantic::MUTED_FOREGROUND)
+                            }
+                        }),
+                    ),
                 )
                 .child(
-                    button()
-                        .test_id("data-download-btn")
-                        .variant(ButtonVariant::Default)
-                        .size(UiSize::Sm)
-                        .disabled(move || workspace.is_downloading.get() || form_has_error.get())
-                        .on_press(move |_e: &UiPressEvent| {
-                            if workspace.is_downloading.get_untracked() {
-                                return;
-                            }
-                            match form.build_query(workspace) {
-                                Ok(query) => {
-                                    let range_label = form.current_range_label();
-                                    workspace.start_kline_download(query, range_label);
+                    view().flex().flex_col().w_full().child(
+                        button()
+                            .test_id("data-download-btn")
+                            .variant(ButtonVariant::Default)
+                            .size(UiSize::Sm)
+                            .disabled(move || {
+                                workspace.is_downloading.get() || form_has_error.get()
+                            })
+                            .on_press(move |_e: &UiPressEvent| {
+                                if workspace.is_downloading.get_untracked() {
+                                    return;
                                 }
-                                Err(_) => {
-                                    // Inline validation error already explains why the button is blocked.
+                                // Inline validation already explains why an invalid form is blocked.
+                                if let Ok(query) = form.build_query(workspace) {
+                                    workspace
+                                        .start_kline_download(query, form.current_range_label());
                                 }
-                            }
-                        })
-                        .child(
-                            view()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(icon_download(14.0))
-                                .child(text(move || {
-                                    if workspace.is_downloading.get() {
-                                        "正在下载..."
-                                    } else {
-                                        "下载 K 线数据"
-                                    }
-                                })),
-                        ),
-                ),
+                            })
+                            .child(
+                                view()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
+                                    .child(icon_download(14.0))
+                                    .child(text(move || {
+                                        if workspace.is_downloading.get() {
+                                            "正在下载..."
+                                        } else {
+                                            "下载 K 线数据"
+                                        }
+                                    })),
+                            ),
+                    ),
+                )
+                .child(render_download_status(workspace)),
         )
-        // Live progress card & terminal outcome banners
-        .child(render_download_status(workspace))
 }
 
-fn render_exchange_row(form: FilterFormState) -> impl IntoElement {
-    let mut row = view().flex().flex_row().items_center().gap(px(6.0));
-    for exchange in ExchangeId::ALL {
-        let tid = format!("data-exchange-{}", exchange.as_str());
-        row = row.child(
-            button()
-                .test_id(&tid)
-                .size(UiSize::Sm)
-                .variant(move || {
-                    if form.exchange.get() == exchange {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Outline
-                    }
-                })
-                .selected(move || form.exchange.get() == exchange)
-                .on_press(move |_e: &UiPressEvent| {
-                    form.exchange.set(exchange);
-                })
-                .child(exchange.display_name()),
-        );
-    }
-    row
-}
-
-fn render_market_type_toggle(form: FilterFormState) -> impl IntoElement {
+fn section(label: &'static str, body: impl IntoElement) -> impl IntoElement {
     let t = theme();
+    view()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            text(label)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
+        )
+        .child(body)
+}
+
+/// Equal-width grid cell so buttons stretch to fill their column.
+fn cell(child: impl IntoElement) -> impl IntoElement {
+    view()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .child(child)
+}
+
+fn render_symbol_row(
+    workspace: WorkspaceState,
+    form: FilterFormState,
+    symbol_err: Memo<Option<String>>,
+) -> impl IntoElement {
     view()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(6.0))
+        .w_full()
+        .child(
+            view().flex_1().min_w(px(0.0)).child(
+                input()
+                    .test_id("data-symbol-input")
+                    .size(UiSize::Sm)
+                    .value(move || Some(SharedString::from(form.symbol.get())))
+                    .placeholder(Some(SharedString::from("例如 BTC-USDT")))
+                    .accessibility_label(Some(SharedString::from("交易对")))
+                    .invalid(move || symbol_err.get().is_some())
+                    .on_change(move |val: &String| form.symbol.set(val.clone())),
+            ),
+        )
+        .child(
+            button()
+                .test_id("data-load-instruments-btn")
+                .variant(ButtonVariant::Outline)
+                .size(UiSize::Sm)
+                .loading(move || form.loading_instruments.get())
+                .disabled(move || form.loading_instruments.get())
+                .accessibility_label(Some(SharedString::from("加载在线标的列表")))
+                .on_press(move |_e: &UiPressEvent| form.load_online_instruments(workspace))
+                .child(text(move || {
+                    if form.loading_instruments.get() {
+                        "加载中"
+                    } else {
+                        "在线列表"
+                    }
+                })),
+        )
+}
+
+fn render_market_type_toggle(form: FilterFormState) -> impl IntoElement {
+    let t = theme();
+    let seg = |market: MarketType, tid: &'static str, label: &'static str| {
+        cell(
+            button()
+                .test_id(tid)
+                .size(UiSize::Xs)
+                .variant(move || {
+                    if form.market_type.get() == market {
+                        ButtonVariant::Default
+                    } else {
+                        ButtonVariant::Ghost
+                    }
+                })
+                .selected(move || form.market_type.get() == market)
+                .on_press(move |_e: &UiPressEvent| form.set_market_type(market))
+                .child(label),
+        )
+    };
+    view()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(8.0))
-        .border(px(1.0))
-        .border_color(move || t.color(semantic::BORDER))
         .bg(move || t.color(semantic::MUTED))
-        .child(
-            button()
-                .test_id("data-market-spot")
-                .size(UiSize::Xs)
-                .variant(move || {
-                    if form.market_type.get() == MarketType::Spot {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Ghost
-                    }
-                })
-                .selected(move || form.market_type.get() == MarketType::Spot)
-                .on_press(move |_e: &UiPressEvent| {
-                    form.set_market_type(MarketType::Spot);
-                })
-                .child("现货 (SPOT)"),
-        )
-        .child(
-            button()
-                .test_id("data-market-swap")
-                .size(UiSize::Xs)
-                .variant(move || {
-                    if form.market_type.get() == MarketType::Swap {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Ghost
-                    }
-                })
-                .selected(move || form.market_type.get() == MarketType::Swap)
-                .on_press(move |_e: &UiPressEvent| {
-                    form.set_market_type(MarketType::Swap);
-                })
-                .child("永续 (SWAP)"),
-        )
+        .child(seg(MarketType::Spot, "data-market-spot", "现货 (SPOT)"))
+        .child(seg(MarketType::Swap, "data-market-swap", "永续 (SWAP)"))
 }
 
 fn render_quick_pick_chips(form: FilterFormState) -> impl IntoElement {
@@ -814,144 +729,119 @@ fn render_quick_pick_chips(form: FilterFormState) -> impl IntoElement {
         .flex_col()
         .gap(px(6.0))
         .child(dynamic(move || {
-            let exchange = form.exchange.get();
-            let market_type = form.market_type.get();
             let online = form.online_instruments.get();
             let current_symbol = form.symbol.get();
             let chips = quick_pick_symbols(
-                exchange,
-                market_type,
+                form.exchange.get(),
+                form.market_type.get(),
                 online.as_deref(),
                 &current_symbol,
             );
             let active_upper = current_symbol.trim().to_ascii_uppercase();
-
-            let mut row = view()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    text("快捷标的")
-                        .text_xs()
-                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                );
-
+            let mut row = view().flex().flex_row().flex_wrap().gap(px(4.0));
             if chips.is_empty() {
                 row = row.child(
                     text("无匹配快捷标的（可直接输入任意有效 OKX 交易对）")
                         .text_xs()
                         .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
                 );
-            } else {
-                for sym in chips {
-                    let is_selected = active_upper == sym;
-                    let sym_for_press = sym.clone();
-                    let tid = format!("data-chip-{}", sym.to_ascii_lowercase());
-                    row = row.child(
-                        button()
-                            .test_id(&tid)
-                            .size(UiSize::Xs)
-                            .variant(if is_selected {
-                                ButtonVariant::Default
-                            } else {
-                                ButtonVariant::Outline
-                            })
-                            .selected(is_selected)
-                            .on_press(move |_e: &UiPressEvent| {
-                                form.symbol.set(sym_for_press.clone());
-                            })
-                            .child(sym),
-                    );
-                }
+            }
+            for sym in chips {
+                let is_selected = active_upper == sym;
+                let sym_for_press = sym.clone();
+                let tid = format!("data-chip-{}", sym.to_ascii_lowercase());
+                row = row.child(
+                    button()
+                        .test_id(&tid)
+                        .size(UiSize::Xs)
+                        .variant(if is_selected {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        })
+                        .selected(is_selected)
+                        .on_press(move |_e: &UiPressEvent| form.symbol.set(sym_for_press.clone()))
+                        .child(sym),
+                );
             }
             row.into_element()
         }))
-        .child(when(
-            move || form.instruments_status.get().is_some(),
-            move || {
-                dynamic(move || match form.instruments_status.get() {
-                    Some(Ok(count)) => view()
-                        .test_id("data-instruments-status")
-                        .child(
-                            text(format!(
-                                "已加载 {count} 个在线可交易标的（点击快捷标的或直接输入任意 OKX 交易对）"
-                            ))
-                            .text_xs()
-                            .text_color(move || t.color(semantic::SUCCESS)),
-                        )
-                        .into_element(),
-                    Some(Err(err)) => view()
-                        .test_id("data-instruments-error")
-                        .child(
-                            text(format!("在线标的列表加载失败（仍可使用内置常用标的）：{err}"))
-                                .text_xs()
-                                .text_color(move || t.color(semantic::DESTRUCTIVE)),
-                        )
-                        .into_element(),
-                    None => view().into_element(),
-                })
-            },
-        ))
+        .child(dynamic(move || match form.instruments_status.get() {
+            Some(Ok(count)) => view()
+                .test_id("data-instruments-status")
+                .child(
+                    text(format!("已加载 {count} 个在线可交易标的"))
+                        .text_xs()
+                        .text_color(move || t.color(semantic::SUCCESS)),
+                )
+                .into_element(),
+            Some(Err(err)) => view()
+                .test_id("data-instruments-error")
+                .child(
+                    text(format!("在线列表加载失败（仍可使用内置常用标的）：{err}"))
+                        .text_xs()
+                        .text_color(move || t.color(semantic::DESTRUCTIVE)),
+                )
+                .into_element(),
+            None => view().into_element(),
+        }))
 }
 
-fn render_timeframe_pills(form: FilterFormState) -> impl IntoElement {
-    let mut row = view()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0));
-    for tf in Timeframe::ALL {
-        row = row.child(
-            button()
-                .test_id(timeframe_test_id(tf))
-                .size(UiSize::Xs)
-                .variant(move || {
-                    if form.timeframe.get() == tf {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Outline
-                    }
-                })
-                .selected(move || form.timeframe.get() == tf)
-                .on_press(move |_e: &UiPressEvent| {
-                    form.timeframe.set(tf);
-                })
-                .child(tf.display_label()),
-        );
-    }
-    row
+fn grid_button<T: Copy + PartialEq + 'static>(
+    current: Signal<T>,
+    value: T,
+    tid: &'static str,
+    label: &'static str,
+) -> impl IntoElement {
+    cell(
+        button()
+            .test_id(tid)
+            .size(UiSize::Xs)
+            .variant(move || {
+                if current.get() == value {
+                    ButtonVariant::Default
+                } else {
+                    ButtonVariant::Outline
+                }
+            })
+            .selected(move || current.get() == value)
+            .on_press(move |_e: &UiPressEvent| current.set(value))
+            .child(label),
+    )
 }
 
-fn render_date_range_pills(form: FilterFormState) -> impl IntoElement {
-    let mut row = view()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0));
-    for kind in DateRangeKind::ALL {
-        row = row.child(
-            button()
-                .test_id(kind.test_id())
-                .size(UiSize::Xs)
-                .variant(move || {
-                    if form.range_kind.get() == kind {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Outline
-                    }
-                })
-                .selected(move || form.range_kind.get() == kind)
-                .on_press(move |_e: &UiPressEvent| {
-                    form.range_kind.set(kind);
-                })
-                .child(kind.label()),
-        );
+fn render_timeframe_grid(form: FilterFormState) -> impl IntoElement {
+    let mut grid = view().flex().flex_col().gap(px(4.0));
+    for chunk in Timeframe::ALL.chunks(4) {
+        let mut row = view().flex().flex_row().gap(px(4.0));
+        for &tf in chunk {
+            row = row.child(grid_button(
+                form.timeframe,
+                tf,
+                timeframe_test_id(tf),
+                tf.display_label(),
+            ));
+        }
+        grid = grid.child(row);
     }
-    row
+    grid
+}
+
+fn render_date_range_grid(form: FilterFormState) -> impl IntoElement {
+    let mut grid = view().flex().flex_col().gap(px(4.0));
+    for chunk in DateRangeKind::ALL.chunks(2) {
+        let mut row = view().flex().flex_row().gap(px(4.0));
+        for &kind in chunk {
+            row = row.child(grid_button(
+                form.range_kind,
+                kind,
+                kind.test_id(),
+                kind.label(),
+            ));
+        }
+        grid = grid.child(row);
+    }
+    grid
 }
 
 fn render_custom_date_inputs(
@@ -959,75 +849,48 @@ fn render_custom_date_inputs(
     custom_date_err: Memo<Option<String>>,
 ) -> impl IntoElement {
     let t = theme();
+    let date_field = |label: &'static str, tid: &'static str, value: Signal<String>| {
+        view()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                text(label)
+                    .text_xs()
+                    .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
+            )
+            .child(
+                input()
+                    .test_id(tid)
+                    .size(UiSize::Sm)
+                    .value(move || Some(SharedString::from(value.get())))
+                    .placeholder(Some(SharedString::from("YYYY-MM-DD")))
+                    .accessibility_label(Some(SharedString::from(label)))
+                    .invalid(move || custom_date_err.get().is_some())
+                    .on_change(move |val: &String| value.set(val.clone())),
+            )
+    };
     view()
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .p(px(10.0))
         .rounded(px(8.0))
-        .border(px(1.0))
-        .border_color(move || t.color(semantic::BORDER))
         .bg(move || t.color(semantic::MUTED))
+        .child(date_field(
+            "开始日期",
+            "data-start-date-input",
+            form.custom_start,
+        ))
+        .child(date_field(
+            "结束日期",
+            "data-end-date-input",
+            form.custom_end,
+        ))
         .child(
-            view()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_end()
-                .gap(px(12.0))
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .w(px(160.0))
-                        .child(
-                            text("开始日期")
-                                .text_xs()
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        )
-                        .child(
-                            input()
-                                .test_id("data-start-date-input")
-                                .size(UiSize::Sm)
-                                .value(move || Some(SharedString::from(form.custom_start.get())))
-                                .placeholder(Some(SharedString::from("YYYY-MM-DD")))
-                                .accessibility_label(Some(SharedString::from("开始日期")))
-                                .invalid(move || custom_date_err.get().is_some())
-                                .on_change(move |val: &String| {
-                                    form.custom_start.set(val.clone());
-                                }),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .w(px(160.0))
-                        .child(
-                            text("结束日期")
-                                .text_xs()
-                                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                        )
-                        .child(
-                            input()
-                                .test_id("data-end-date-input")
-                                .size(UiSize::Sm)
-                                .value(move || Some(SharedString::from(form.custom_end.get())))
-                                .placeholder(Some(SharedString::from("YYYY-MM-DD")))
-                                .accessibility_label(Some(SharedString::from("结束日期")))
-                                .invalid(move || custom_date_err.get().is_some())
-                                .on_change(move |val: &String| {
-                                    form.custom_end.set(val.clone());
-                                }),
-                        ),
-                )
-                .child(
-                    text("按 UTC 00:00 计算（[开始日期, 结束日期)）")
-                        .text_xs()
-                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                ),
+            text("按 UTC 00:00 计算（[开始日期, 结束日期)）")
+                .text_xs()
+                .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
         )
         .child(when(
             move || custom_date_err.get().is_some(),
