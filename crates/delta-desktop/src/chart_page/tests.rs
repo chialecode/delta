@@ -47,8 +47,8 @@ use crate::chart_page::watchlist::{
 };
 use crate::chart_page::{chart_page, chart_right_tool};
 use crate::settings::{
-    load_or_default_layout, ActivePage, CandleColorScheme, ChartDisplayPrefs, RightSidebarTool,
-    ShellLayoutConfig, SubIndicator,
+    load_or_default_layout, ActivePage, CandleColorScheme, ChartDisplayPrefs,
+    ChartIndicatorsConfig, MaLineConfig, RightSidebarTool, ShellLayoutConfig, SubIndicator,
 };
 use crate::state::WorkspaceState;
 
@@ -750,17 +750,16 @@ fn headless_seeded_chart_supports_hover_drag_wheel_toolbar_timeframe_and_display
     app.press("id:chart-missing-tf-dismiss")
         .expect("dismiss missing timeframe notice");
 
-    // ChartRightTool(ChartDisplay) toggles update `WorkspaceState::chart_display`.
+    // Candle color scheme lives only in the standalone Settings window now: the ChartDisplay
+    // right sidebar no longer offers 绿涨红跌 / 红涨绿跌.
     assert_eq!(
         observed().chart_display.candle_colors,
         CandleColorScheme::GreenUpRedDown
     );
-    app.press("id:chart-color-red-up")
-        .expect("switch to red-up color scheme");
-    assert_eq!(
-        observed().chart_display.candle_colors,
-        CandleColorScheme::RedUpGreenDown
-    );
+    assert_eq!(app.screen().count("id:chart-color-red-up").unwrap(), 0);
+    assert_eq!(app.screen().count("id:chart-color-green-up").unwrap(), 0);
+    assert!(!app.screen().shows("绿涨红跌"));
+    assert!(!app.screen().shows("红涨绿跌"));
 
     assert!(observed().chart_display.show_grid);
     app.press("id:chart-toggle-grid")
@@ -933,26 +932,33 @@ fn indicators_sma_ema_boll_macd_rsi_math_and_edge_cases() {
     assert!((rising_rsi[29].unwrap() - 100.0).abs() < 1e-9);
     assert!((falling_rsi[29].unwrap() - 0.0).abs() < 1e-9);
 
-    // MACD(12, 26, 9) and IndicatorCache on 140 realistic candles.
+    // MACD(12, 26, 9) and IndicatorCache on 140 realistic candles (default config).
     let data = sample_candles(140, 1_736_121_600_000, Timeframe::M15, 45_000.0);
-    let cache = IndicatorCache::compute(&data);
-    assert!(cache.ma7[6].is_some() && cache.ma7[5].is_none());
-    assert!(cache.ma25[24].is_some() && cache.ma25[23].is_none());
-    assert!(cache.ma99[98].is_some() && cache.ma99[97].is_none());
-    assert!(cache.ema12[11].is_some() && cache.ema26[25].is_some());
+    let cache = IndicatorCache::compute(&data, &ChartIndicatorsConfig::default());
+    assert_eq!(
+        cache.ma_lines.iter().map(|l| l.period).collect::<Vec<_>>(),
+        vec![7, 25, 99]
+    );
+    let ma = |i: usize| &cache.ma_lines[i].values;
+    assert!(ma(0)[6].is_some() && ma(0)[5].is_none());
+    assert!(ma(1)[24].is_some() && ma(1)[23].is_none());
+    assert!(ma(2)[98].is_some() && ma(2)[97].is_none());
+    assert!(cache.ema_lines[0].values[11].is_some() && cache.ema_lines[1].values[25].is_some());
     assert!(cache.macd.dif[25].is_some() && cache.macd.dea[33].is_some());
     for i in 33..data.len() {
         let dif = cache.macd.dif[i].unwrap();
         let dea = cache.macd.dea[i].unwrap();
         let hist = cache.macd.hist[i].unwrap();
         assert!((hist - (dif - dea)).abs() < 1e-9);
-        let rsi = cache.rsi14[i].unwrap();
+        let rsi = cache.rsi[i].unwrap();
         assert!((0.0..=100.0).contains(&rsi));
     }
     let readout = cache.readout_at(&data, data.len() - 1);
-    assert!(readout.ma7.is_some() && readout.ma99.is_some());
+    assert_eq!(readout.ma.len(), 3);
+    assert_eq!(readout.ma[0].label, "MA7");
+    assert!(readout.ma.iter().all(|l| l.value.is_some()));
     assert!(readout.boll_upper.unwrap() >= readout.boll_lower.unwrap());
-    assert!(readout.macd_hist.is_some() && readout.rsi14.is_some());
+    assert!(readout.macd_hist.is_some() && readout.rsi.is_some());
 }
 
 #[test]
@@ -1121,7 +1127,7 @@ fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
     let sz = size(px(1000.0), px(580.0));
     let candles = sample_candles(140, 1_736_121_600_000, Timeframe::M15, 46_000.0);
     let vp = ChartViewport::fit_latest(candles.len());
-    let cache = IndicatorCache::compute(&candles);
+    let cache = IndicatorCache::compute(&candles, &ChartIndicatorsConfig::default());
     let drawings = vec![
         ChartDrawing::HorizontalLine {
             id: "hline-1".to_string(),
@@ -1200,6 +1206,7 @@ fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
                 indicators: Some(&cache),
                 drawings: &drawings,
                 preview: Some(preview),
+                selected_drawing_id: Some("trend-1"),
             };
             let painted = build_kline_painter_with_overlays(
                 sz,
@@ -1225,6 +1232,7 @@ fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
             );
             assert!(label.contains("画线 3"), "label={label}");
             assert!(label.contains("绘制中"), "label={label}");
+            assert!(label.contains("选中画线"), "label={label}");
         }
     }
 }
@@ -1685,4 +1693,720 @@ fn headless_incremental_update_http_error_surfaces_failure_banner() {
     *TEST_HARNESS_BASE_URL.lock().unwrap() = None;
     *TEST_HARNESS_CONFIG.lock().unwrap() = None;
     fs::remove_dir_all(&dir).unwrap();
+}
+
+// =========================================================================
+// Customizable indicators, drawing selection, and floating toolbar
+// =========================================================================
+
+#[test]
+fn indicator_cache_follows_custom_config_and_panel_helpers() {
+    use crate::chart_page::indicator_panel::{
+        cycle_width_tenths, indicator_summary, next_ma_line, parse_period, parse_std_dev_tenths,
+        reset_indicator, IndicatorKind, MAX_MA_LINES,
+    };
+
+    let data = sample_candles(160, 1_736_121_600_000, Timeframe::M15, 45_000.0);
+    let mut cfg = ChartIndicatorsConfig::default();
+    cfg.ma.lines = vec![
+        MaLineConfig::new(5, "#ef4444", 20),
+        MaLineConfig::new(2000, "#10B981", 10),
+        MaLineConfig::new(40, "not-a-color", 30),
+    ];
+    cfg.ma.lines[1].enabled = false;
+    cfg.ema.lines = vec![MaLineConfig::new(9, "#0EA5E9", 15)];
+    cfg.boll.period = 10;
+    cfg.boll.std_dev_tenths = 15;
+    cfg.macd.fast_period = 5;
+    cfg.macd.slow_period = 13;
+    cfg.macd.signal_period = 4;
+    cfg.rsi.period = 7;
+
+    let cache = IndicatorCache::compute(&data, &cfg);
+    assert_eq!(cache.config, cfg);
+    assert_eq!(cache.ma_lines.len(), 3);
+    assert_eq!(cache.ma_lines[0].values, compute_sma(&data, 5));
+    assert_eq!(cache.ma_lines[0].color, "#EF4444");
+    assert!((cache.ma_lines[0].width_px - 2.0).abs() < 1e-6);
+    assert!(cache.ma_lines[1].values.iter().all(Option::is_none));
+    assert!(!cache.ma_lines[1].enabled);
+    assert_eq!(
+        cache.ma_lines[2].color, "#3B82F6",
+        "malformed color falls back"
+    );
+    assert_eq!(cache.ema_lines.len(), 1);
+    assert_eq!(cache.ema_lines[0].values, compute_ema(&data, 9));
+    assert_eq!(cache.boll, compute_boll(&data, 10, 1.5));
+    assert_eq!(cache.macd, compute_macd(&data, 5, 13, 4));
+    assert_eq!(cache.rsi, compute_rsi(&data, 7));
+
+    let readout = cache.readout_at(&data, data.len() - 1);
+    let labels: Vec<&str> = readout.ma.iter().map(|l| l.label.as_str()).collect();
+    assert_eq!(labels, vec!["MA5", "MA40"], "disabled MA2000 is hidden");
+    assert_eq!(readout.ema[0].label, "EMA9");
+
+    // Panel helpers.
+    let defaults = ChartIndicatorsConfig::default();
+    let next = next_ma_line(&defaults.ma.lines).unwrap();
+    assert_eq!(next.period, 5);
+    let mut lines = defaults.ma.lines.clone();
+    while let Some(line) = next_ma_line(&lines) {
+        assert!(!lines.iter().any(|l| l.period == line.period));
+        lines.push(line);
+    }
+    assert_eq!(lines.len(), MAX_MA_LINES);
+    assert!(next_ma_line(&lines).is_none());
+
+    let mut edited = cfg.clone();
+    reset_indicator(&mut edited, IndicatorKind::Ma);
+    assert_eq!(edited.ma, defaults.ma);
+    assert_eq!(
+        edited.boll, cfg.boll,
+        "reset only touches the chosen indicator"
+    );
+    for kind in IndicatorKind::ALL {
+        reset_indicator(&mut edited, kind);
+    }
+    assert_eq!(edited, defaults);
+
+    assert_eq!(parse_period(" 14 ", 1, 2000), Some(14));
+    assert_eq!(parse_period("0", 1, 2000), None);
+    assert_eq!(parse_period("2001", 1, 2000), None);
+    assert_eq!(parse_period("abc", 1, 2000), None);
+    assert_eq!(parse_std_dev_tenths("2.0"), Some(20));
+    assert_eq!(parse_std_dev_tenths("2.5"), Some(25));
+    assert_eq!(parse_std_dev_tenths("9"), None);
+    assert_eq!(cycle_width_tenths(10), 15);
+    assert_eq!(cycle_width_tenths(30), 10);
+    assert_eq!(cycle_width_tenths(42), 10);
+    assert_eq!(
+        indicator_summary(&defaults, IndicatorKind::Ma),
+        "MA7 / MA25 / MA99"
+    );
+    assert_eq!(
+        indicator_summary(&defaults, IndicatorKind::Macd),
+        "MACD(12, 26, 9)"
+    );
+}
+
+#[test]
+fn drawing_hit_test_move_exact_position_and_toolbar_helpers() {
+    use crate::chart_page::drawing_toolbar::{
+        apply_exact_position, clamp_toolbar_pos, default_toolbar_pos, width_token,
+        ExactPositionForm, TOOLBAR_HEIGHT, TOOLBAR_WIDTH,
+    };
+    use crate::chart_page::drawings::{
+        format_utc_datetime_input, hit_test_drawings, move_drawing, parse_utc_datetime_input,
+        DrawingHitPart, BODY_HIT_TOLERANCE_PX,
+    };
+    use crate::chart_page::renderer::{hex_to_hsla, line_dash_pattern};
+    use delta_app::market_data::DrawingLineStyle;
+
+    let tf = Timeframe::M15;
+    let candles = sample_candles(120, 1_736_121_600_000, tf, 46_000.0);
+    let vp = ChartViewport::fit_latest(candles.len());
+    let canvas = size(px(1000.0), px(600.0));
+    let layout = ChartLayout::compute_for_sub_indicator(canvas, SubIndicator::None).unwrap();
+    let bounds = vp.price_bounds(&candles);
+    let y_of = |price: f64| {
+        price_to_y(
+            price,
+            bounds.0,
+            bounds.1,
+            layout.plot_top,
+            layout.plot_height,
+        )
+    };
+    let x_of = |idx: usize| vp.bar_center_x(idx, layout.plot_width);
+    let mid_price = (bounds.0 + bounds.1) * 0.5;
+
+    let hline = ChartDrawing::HorizontalLine {
+        id: "h".into(),
+        price: mid_price,
+        label: None,
+        style: DrawingStyle::default(),
+    };
+    let trend = ChartDrawing::TrendLine {
+        id: "t".into(),
+        start_time_ms: candles[60].open_time_ms,
+        start_price: bounds.0 + (bounds.1 - bounds.0) * 0.2,
+        end_time_ms: candles[100].open_time_ms,
+        end_price: bounds.0 + (bounds.1 - bounds.0) * 0.8,
+        style: DrawingStyle::default(),
+    };
+    let drawings = vec![hline.clone(), trend.clone()];
+    let hit = |x: f32, y: f32| {
+        hit_test_drawings(
+            point(px(x), px(y)),
+            &drawings,
+            &candles,
+            tf,
+            &layout,
+            &vp,
+            bounds,
+            BODY_HIT_TOLERANCE_PX,
+        )
+    };
+
+    // Handles beat bodies; newest-first ordering; misses return None.
+    let start_y = y_of(bounds.0 + (bounds.1 - bounds.0) * 0.2);
+    let h = hit(x_of(60) + 3.0, start_y - 2.0).unwrap();
+    assert_eq!((h.id.as_str(), h.part), ("t", DrawingHitPart::StartHandle));
+    let end_y = y_of(bounds.0 + (bounds.1 - bounds.0) * 0.8);
+    assert_eq!(
+        hit(x_of(100), end_y).unwrap().part,
+        DrawingHitPart::EndHandle
+    );
+    let mid_x = (x_of(60) + x_of(100)) * 0.5;
+    let mid_y = (start_y + end_y) * 0.5;
+    let body = hit(mid_x, mid_y + 3.0).unwrap();
+    assert_eq!((body.id.as_str(), body.part), ("t", DrawingHitPart::Body));
+    let h_body = hit(x_of(20), y_of(mid_price) + 5.0).unwrap();
+    assert_eq!(
+        (h_body.id.as_str(), h_body.part),
+        ("h", DrawingHitPart::Body)
+    );
+    assert!(hit(x_of(20), y_of(mid_price) + 40.0).is_none());
+    assert!(hit(layout.y_axis_left + 10.0, y_of(mid_price)).is_none());
+
+    // Moving: body shifts both points by whole bars; handles move one end; locked is a no-op.
+    let moved = move_drawing(&trend, DrawingHitPart::Body, 2.4, 100.0, tf);
+    let ChartDrawing::TrendLine {
+        start_time_ms,
+        end_time_ms,
+        start_price,
+        ..
+    } = moved
+    else {
+        panic!("still a trend line");
+    };
+    assert_eq!(start_time_ms, candles[62].open_time_ms);
+    assert_eq!(end_time_ms, candles[102].open_time_ms);
+    assert!((start_price - (bounds.0 + (bounds.1 - bounds.0) * 0.2 + 100.0)).abs() < 1e-6);
+    let end_only = move_drawing(&trend, DrawingHitPart::EndHandle, -3.0, 0.0, tf);
+    if let ChartDrawing::TrendLine {
+        start_time_ms,
+        end_time_ms,
+        ..
+    } = end_only
+    {
+        assert_eq!(start_time_ms, candles[60].open_time_ms);
+        assert_eq!(end_time_ms, candles[97].open_time_ms);
+    }
+    let clamped = move_drawing(&hline, DrawingHitPart::Body, 0.0, -1e12, tf);
+    assert_eq!(clamped, hline, "prices never drop to <= 0");
+    let mut locked = trend.clone();
+    locked.style_mut().locked = true;
+    assert_eq!(
+        move_drawing(&locked, DrawingHitPart::Body, 5.0, 500.0, tf),
+        locked
+    );
+
+    // UTC datetime formatting / parsing for the exact-position editor.
+    let ts = 1_736_121_600_000_i64 + 15 * 60_000;
+    assert_eq!(format_utc_datetime_input(ts), "2025-01-06 00:15");
+    assert_eq!(parse_utc_datetime_input("2025-01-06 00:15"), Some(ts));
+    assert_eq!(parse_utc_datetime_input("2025-01-06 00:15:00"), Some(ts));
+    assert_eq!(
+        parse_utc_datetime_input("2025-01-06T08:15:00+08:00"),
+        Some(ts)
+    );
+    assert_eq!(parse_utc_datetime_input("yesterday"), None);
+
+    let form = ExactPositionForm::from_drawing(&trend);
+    assert_eq!(
+        form.start_time,
+        format_utc_datetime_input(candles[60].open_time_ms)
+    );
+    let edited = apply_exact_position(
+        &trend,
+        &ExactPositionForm {
+            start_price: "45,000.5".into(),
+            end_price: "47000".into(),
+            end_time: "2025-01-06 00:15".into(),
+            ..form.clone()
+        },
+    )
+    .unwrap();
+    if let ChartDrawing::TrendLine {
+        start_price,
+        end_price,
+        end_time_ms,
+        ..
+    } = edited
+    {
+        assert!((start_price - 45_000.5).abs() < 1e-9);
+        assert!((end_price - 47_000.0).abs() < 1e-9);
+        assert_eq!(end_time_ms, ts);
+    }
+    assert!(apply_exact_position(
+        &trend,
+        &ExactPositionForm {
+            end_time: "bad".into(),
+            ..form
+        }
+    )
+    .is_err());
+    let hform = ExactPositionForm {
+        price: "-1".into(),
+        ..ExactPositionForm::from_drawing(&hline)
+    };
+    assert!(apply_exact_position(&hline, &hform).is_err());
+    let labelled = apply_exact_position(
+        &hline,
+        &ExactPositionForm {
+            price: "46800".into(),
+            label: " 支撑 ".into(),
+            ..ExactPositionForm::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        labelled,
+        ChartDrawing::HorizontalLine { price, ref label, .. }
+            if (price - 46_800.0).abs() < 1e-9 && label.as_deref() == Some("支撑")
+    ));
+
+    // Toolbar placement & widgets.
+    let (dx, dy) = default_toolbar_pos(canvas);
+    assert!((dx - (1000.0 - TOOLBAR_WIDTH) * 0.5).abs() < 1e-3 && dy > 0.0);
+    assert_eq!(clamp_toolbar_pos((-50.0, -50.0), canvas), (0.0, 0.0));
+    assert_eq!(
+        clamp_toolbar_pos((5_000.0, 5_000.0), canvas),
+        (1000.0 - TOOLBAR_WIDTH, 600.0 - TOOLBAR_HEIGHT)
+    );
+    assert_eq!(width_token(1.5), "1.5");
+    assert_eq!(width_token(2.0), "2");
+    assert!(line_dash_pattern(DrawingLineStyle::Solid).is_empty());
+    assert_eq!(line_dash_pattern(DrawingLineStyle::Dashed).len(), 2);
+    let fallback: Hsla = rgb(0x000000).into();
+    assert_ne!(hex_to_hsla("#EF4444", fallback), fallback);
+    assert_eq!(hex_to_hsla("nope", fallback), fallback);
+}
+
+fn seed_btc(dir: &std::path::Path, tfs: &[(Timeframe, usize)]) -> MarketDataStore {
+    let store = MarketDataStore::new(dir);
+    for &(tf, count) in tfs {
+        let key = DatasetKey::new(ExchangeId::Okx, MarketType::Spot, "BTC-USDT", tf).unwrap();
+        store
+            .merge_and_save(
+                &key,
+                &sample_candles(count, 1_736_121_600_000, tf, 46_500.0),
+                "https://www.okx.com",
+            )
+            .unwrap();
+    }
+    store
+}
+
+fn clear_and_type(app: &mut Headless, selector: &str, value: &str) {
+    app.clear(selector).expect("clear input");
+    app.type_text(selector, value).expect("type into input");
+}
+
+#[test]
+fn headless_indicator_panel_customizes_ma_ema_boll_macd_rsi_and_resets() {
+    let _guard = TEST_HARNESS_LOCK.lock().unwrap();
+    let dir = temp_dir("indicator_panel");
+    let _store = seed_btc(&dir, &[(Timeframe::M15, 160)]);
+
+    let mut app = start_desktop_headless(HarnessConfig {
+        data_dir: Some(dir.clone()),
+        show_right_tool: Some(RightSidebarTool::ChartDisplay),
+    });
+    app.wait_for("id:chart-display-overview")
+        .expect("ChartDisplay overview renders");
+    app.wait_for("id:kline-canvas-node")
+        .expect("canvas renders");
+    assert_eq!(app.screen().count("id:chart-color-green-up").unwrap(), 0);
+    assert_eq!(app.screen().count("id:chart-color-red-up").unwrap(), 0);
+    assert!(app.screen().shows("MA7 / MA25 / MA99"));
+
+    let ind = || observed().chart_display.indicators;
+
+    // MA editor: add an entry, recolor, change width and period, delete one.
+    app.press("id:chart-config-ma").expect("open MA editor");
+    app.wait_for("id:ind-editor-ma").expect("MA editor renders");
+    app.press("id:ind-ma-add").expect("add MA entry");
+    assert_eq!(
+        ind().ma.lines.iter().map(|l| l.period).collect::<Vec<_>>(),
+        vec![7, 25, 99, 5]
+    );
+    app.wait_for("id:ind-ma-period-3")
+        .expect("new period input");
+
+    app.press("id:ind-ma-0-color").expect("open MA7 palette");
+    app.wait_for("id:ind-ma-0-palette-swatch-5")
+        .expect("palette swatches render");
+    app.press("id:ind-ma-0-palette-swatch-5")
+        .expect("pick palette color");
+    assert_eq!(ind().ma.lines[0].color, "#EF4444");
+    clear_and_type(&mut app, "id:ind-ma-0-palette-hex", "#123abc");
+    assert_eq!(ind().ma.lines[0].color, "#123ABC");
+
+    app.press("id:ind-ma-0-width").expect("cycle width");
+    assert_eq!(ind().ma.lines[0].width_tenths, 15);
+
+    clear_and_type(&mut app, "id:ind-ma-period-0", "14");
+    assert_eq!(ind().ma.lines[0].period, 14);
+    clear_and_type(&mut app, "id:ind-ma-period-0", "0");
+    assert_eq!(
+        ind().ma.lines[0].period,
+        14,
+        "out-of-range period is ignored"
+    );
+    clear_and_type(&mut app, "id:ind-ma-period-0", "14");
+
+    app.press("id:ind-ma-1-enabled").expect("disable MA25");
+    assert!(!ind().ma.lines[1].enabled);
+    app.press("id:ind-ma-delete-1").expect("delete MA25");
+    assert_eq!(
+        ind().ma.lines.iter().map(|l| l.period).collect::<Vec<_>>(),
+        vec![14, 99, 5]
+    );
+    assert!(app.screen().matches("text:/MA14 /").unwrap());
+    let persisted = load_or_default_layout(&dir).0.chart_display.indicators;
+    assert_eq!(persisted.ma, ind().ma, "MA edits persist to layout.json");
+
+    app.press("id:ind-config-reset").expect("reset MA");
+    assert_eq!(ind().ma, ChartIndicatorsConfig::default().ma);
+    app.press("id:ind-config-back").expect("back to overview");
+    app.wait_for("id:chart-display-overview")
+        .expect("overview again");
+
+    // EMA editor: add + delete.
+    app.press("id:chart-config-ema").expect("open EMA editor");
+    app.press("id:ind-ema-add").expect("add EMA entry");
+    assert_eq!(ind().ema.lines.len(), 3);
+    app.press("id:ind-ema-delete-0").expect("delete EMA12");
+    assert_eq!(
+        ind().ema.lines.iter().map(|l| l.period).collect::<Vec<_>>(),
+        vec![26, 5]
+    );
+    app.press("id:ind-config-back").expect("back");
+
+    // BOLL editor.
+    app.press("id:chart-config-boll").expect("open BOLL editor");
+    clear_and_type(&mut app, "id:ind-boll-period", "30");
+    clear_and_type(&mut app, "id:ind-boll-stddev", "2.5");
+    app.press("id:ind-boll-upper-enabled")
+        .expect("hide upper band");
+    app.press("id:ind-boll-middle-width")
+        .expect("cycle mid width");
+    assert_eq!(ind().boll.period, 30);
+    assert_eq!(ind().boll.std_dev_tenths, 25);
+    assert!(!ind().boll.upper.enabled);
+    assert_eq!(ind().boll.middle.width_tenths, 15);
+    app.press("id:ind-config-reset").expect("reset BOLL");
+    assert_eq!(ind().boll, ChartIndicatorsConfig::default().boll);
+    app.press("id:ind-config-back").expect("back");
+
+    // MACD editor.
+    app.press("id:chart-config-macd").expect("open MACD editor");
+    clear_and_type(&mut app, "id:ind-macd-fast", "8");
+    clear_and_type(&mut app, "id:ind-macd-slow", "21");
+    clear_and_type(&mut app, "id:ind-macd-signal", "5");
+    app.press("id:ind-macd-hist-color")
+        .expect("open hist palette");
+    app.press("id:ind-macd-hist-palette-swatch-2")
+        .expect("pick hist color");
+    let macd = ind().macd;
+    assert_eq!(
+        (macd.fast_period, macd.slow_period, macd.signal_period),
+        (8, 21, 5)
+    );
+    assert_eq!(macd.hist.color, "#D946EF");
+    app.press("id:chart-sub-macd").expect("show MACD sub-pane");
+    assert!(app.screen().matches("label:/副图 MACD/").unwrap());
+    app.press("id:ind-config-back").expect("back");
+
+    // RSI editor with custom bounds, then reset.
+    app.press("id:chart-config-rsi").expect("open RSI editor");
+    clear_and_type(&mut app, "id:ind-rsi-period", "9");
+    clear_and_type(&mut app, "id:ind-rsi-overbought", "80");
+    clear_and_type(&mut app, "id:ind-rsi-oversold", "20");
+    let rsi = ind().rsi;
+    assert_eq!((rsi.period, rsi.overbought, rsi.oversold), (9, 80, 20));
+    app.press("id:chart-sub-rsi").expect("show RSI sub-pane");
+    assert!(app.screen().matches("text:/RSI9 /").unwrap());
+    app.press("id:ind-config-reset").expect("reset RSI");
+    assert_eq!(ind().rsi, ChartIndicatorsConfig::default().rsi);
+    assert_eq!(
+        load_or_default_layout(&dir).0.chart_display.indicators.macd,
+        macd,
+        "MACD edits survive other resets"
+    );
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+
+    *TEST_HARNESS_CONFIG.lock().unwrap() = None;
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn headless_drawing_selection_floating_toolbar_sync_exact_edit_and_single_delete() {
+    let _guard = TEST_HARNESS_LOCK.lock().unwrap();
+    let dir = temp_dir("drawing_toolbar");
+    let store = seed_btc(&dir, &[(Timeframe::H1, 100), (Timeframe::M15, 160)]);
+    let key_15m = DatasetKey::new(
+        ExchangeId::Okx,
+        MarketType::Spot,
+        "BTC-USDT",
+        Timeframe::M15,
+    )
+    .unwrap();
+    let key_1h =
+        DatasetKey::new(ExchangeId::Okx, MarketType::Spot, "BTC-USDT", Timeframe::H1).unwrap();
+
+    let mut app = start_desktop_headless(HarnessConfig {
+        data_dir: Some(dir.clone()),
+        show_right_tool: None,
+    });
+    app.wait_for("id:kline-canvas-node")
+        .expect("canvas renders");
+    if observed().selected.as_ref() != Some(&key_15m) {
+        app.press("id:chart-tf-15m").expect("switch to 15m");
+    }
+    assert_eq!(observed().selected.as_ref(), Some(&key_15m));
+
+    let canvas = app
+        .screen()
+        .layout("id:chart-canvas-container")
+        .unwrap()
+        .expect("canvas layout")
+        .bounds;
+    let (w, h) = (canvas.size.width.0, canvas.size.height.0);
+    let center = point(px(w * 0.5), px(h * 0.5));
+
+    // Place a horizontal line at the canvas center, then return to Cursor mode.
+    app.press("id:chart-tool-hline").expect("hline tool");
+    app.press_at("id:chart-canvas-container", center)
+        .expect("place hline");
+    app.press_key("escape").expect("exit drawing tool");
+    let local = store.load_drawings(&key_15m).unwrap();
+    assert_eq!(local.len(), 1);
+    let hline_id = local[0].id().to_string();
+    let price_of = |list: &[ChartDrawing], id: &str| -> f64 {
+        match list.iter().find(|d| d.id() == id) {
+            Some(ChartDrawing::HorizontalLine { price, .. }) => *price,
+            other => panic!("hline missing: {other:?}"),
+        }
+    };
+    let original_price = price_of(&local, &hline_id);
+
+    // Clicking the drawing selects it and shows the floating toolbar.
+    assert_eq!(
+        app.screen().count("id:drawing-floating-toolbar").unwrap(),
+        0
+    );
+    app.press_at("id:chart-canvas-container", center)
+        .expect("select hline");
+    app.wait_for("id:drawing-floating-toolbar")
+        .expect("floating toolbar appears");
+    assert!(app.screen().matches("label:/选中画线/").unwrap());
+
+    // Drag the toolbar by its grip; it moves and stays inside the canvas.
+    let before = app
+        .screen()
+        .layout("id:drawing-floating-toolbar")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    app.drag(
+        "id:drawing-float-drag-handle",
+        point(px(-120.0), px(80.0)),
+        DragOptions::default(),
+    )
+    .expect("drag toolbar");
+    let after = app
+        .screen()
+        .layout("id:drawing-floating-toolbar")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    assert!(
+        after.origin.x.0 < before.origin.x.0 - 40.0,
+        "{before:?} -> {after:?}"
+    );
+    assert!(
+        after.origin.y.0 > before.origin.y.0 + 30.0,
+        "{before:?} -> {after:?}"
+    );
+    assert!(after.origin.x.0 >= canvas.origin.x.0 - 0.5);
+
+    // Color, width, and line style pickers persist the drawing style.
+    app.press("id:drawing-float-color").expect("open color");
+    app.wait_for("id:drawing-color-popover")
+        .expect("color popover");
+    app.press("id:drawing-color-swatch-5").expect("pick red");
+    assert_eq!(
+        store.load_drawings(&key_15m).unwrap()[0].style().color,
+        "#EF4444"
+    );
+    app.press("id:drawing-float-width").expect("open width");
+    app.press("id:drawing-width-1.5").expect("pick 1.5px");
+    assert!((store.load_drawings(&key_15m).unwrap()[0].style().line_width - 1.5).abs() < 1e-6);
+    app.press("id:drawing-float-width")
+        .expect("open width again");
+    app.press("id:drawing-width-3").expect("pick 3px");
+    assert!((store.load_drawings(&key_15m).unwrap()[0].style().line_width - 3.0).abs() < 1e-6);
+    app.press("id:drawing-float-style").expect("open style");
+    app.press("id:drawing-style-dashed").expect("pick dashed");
+    assert_eq!(
+        store.load_drawings(&key_15m).unwrap()[0].style().line_style,
+        delta_app::market_data::DrawingLineStyle::Dashed
+    );
+
+    // Dragging the unlocked selected line moves it and persists on release.
+    app.drag(
+        "id:chart-canvas-container",
+        point(px(0.0), px(40.0)),
+        DragOptions::default(),
+    )
+    .expect("drag drawing");
+    let moved_price = price_of(&store.load_drawings(&key_15m).unwrap(), &hline_id);
+    assert!(
+        moved_price < original_price,
+        "dragging down lowers the price: {original_price} -> {moved_price}"
+    );
+
+    // Locked drawings do not move.
+    app.press("id:drawing-float-lock").expect("lock");
+    assert!(store.load_drawings(&key_15m).unwrap()[0].is_locked());
+    assert!(app.screen().matches("label:/已锁定/").unwrap());
+    let canvas_mid_on_line = moved_price;
+    app.drag(
+        "id:chart-canvas-container",
+        point(px(0.0), px(40.0)),
+        DragOptions::default(),
+    )
+    .expect("drag locked drawing");
+    assert_eq!(
+        price_of(&store.load_drawings(&key_15m).unwrap(), &hline_id),
+        canvas_mid_on_line
+    );
+
+    // Sync across timeframes -> symbol-level synced file, visible on 1h.
+    app.press("id:drawing-float-sync").expect("sync");
+    assert!(store.load_drawings(&key_15m).unwrap().is_empty());
+    let synced = store
+        .load_symbol_synced_drawings(ExchangeId::Okx, MarketType::Spot, "BTC-USDT")
+        .unwrap();
+    assert_eq!(synced.len(), 1);
+    assert!(synced[0].is_locked());
+    app.press("id:chart-tf-1h").expect("switch to 1h");
+    assert_eq!(observed().selected.as_ref(), Some(&key_1h));
+    assert!(app.screen().shows("画线 1"));
+    app.wait_for("id:drawing-floating-toolbar")
+        .expect("synced drawing stays selected on 1h");
+
+    // Escape closes an open popover first, then deselects.
+    app.press("id:drawing-float-style").expect("open style");
+    app.wait_for("id:drawing-style-popover")
+        .expect("style popover");
+    app.press_key("escape").expect("escape popover");
+    assert_eq!(app.screen().count("id:drawing-style-popover").unwrap(), 0);
+    assert_eq!(
+        app.screen().count("id:drawing-floating-toolbar").unwrap(),
+        1
+    );
+
+    // Exact numeric position editor with validation.
+    app.press("id:drawing-float-settings")
+        .expect("open settings");
+    app.wait_for("id:drawing-settings-popover")
+        .expect("settings popover");
+    clear_and_type(&mut app, "id:drawing-pos-price", "abc");
+    app.press("id:drawing-pos-apply").expect("apply invalid");
+    app.wait_for("id:drawing-pos-error")
+        .expect("validation error");
+    clear_and_type(&mut app, "id:drawing-pos-price", "47000");
+    clear_and_type(&mut app, "id:drawing-pos-label", "阻力");
+    app.press("id:drawing-pos-apply")
+        .expect("apply exact price");
+    let effective = store.load_effective_drawings(&key_1h).unwrap();
+    assert!((price_of(&effective, &hline_id) - 47_000.0).abs() < 1e-9);
+    assert!(matches!(
+        &effective[0],
+        ChartDrawing::HorizontalLine { label: Some(l), .. } if l == "阻力"
+    ));
+    assert_eq!(store.load_effective_drawings(&key_15m).unwrap().len(), 1);
+
+    app.press_key("escape").expect("deselect");
+    assert_eq!(
+        app.screen().count("id:drawing-floating-toolbar").unwrap(),
+        0
+    );
+
+    // A local 1h trend line: select by its start handle, edit exactly, then single-delete it.
+    let p1 = point(px(w * 0.30), px(h * 0.40));
+    let p2 = point(px(w * 0.55), px(h * 0.25));
+    app.press("id:chart-tool-trendline").expect("trend tool");
+    app.press_at("id:chart-canvas-container", p1)
+        .expect("start");
+    app.press_at("id:chart-canvas-container", p2).expect("end");
+    app.press_key("escape").expect("cursor mode");
+    assert_eq!(store.load_drawings(&key_1h).unwrap().len(), 1);
+    app.press_at("id:chart-canvas-container", p1)
+        .expect("select trend by handle");
+    app.wait_for("id:drawing-floating-toolbar")
+        .expect("toolbar");
+    app.press("id:drawing-float-settings").expect("settings");
+    app.wait_for("id:drawing-pos-start-time")
+        .expect("trend fields");
+    clear_and_type(&mut app, "id:drawing-pos-end-price", "48000");
+    clear_and_type(&mut app, "id:drawing-pos-end-time", "2025-01-08 12:00");
+    app.press("id:drawing-pos-apply").expect("apply trend");
+    let trend = store.load_drawings(&key_1h).unwrap()[0].clone();
+    assert!(matches!(
+        trend,
+        ChartDrawing::TrendLine { end_price, end_time_ms, .. }
+            if (end_price - 48_000.0).abs() < 1e-9
+                && end_time_ms == parse_ms("2025-01-08T12:00:00Z")
+    ));
+    app.press("id:drawing-float-delete").expect("delete trend");
+    assert!(store.load_drawings(&key_1h).unwrap().is_empty());
+    assert_eq!(
+        store.load_effective_drawings(&key_1h).unwrap().len(),
+        1,
+        "single delete keeps the synced horizontal line"
+    );
+    assert_eq!(
+        app.screen().count("id:drawing-floating-toolbar").unwrap(),
+        0
+    );
+
+    // Delete key removes only the selected drawing; empty clicks deselect.
+    let p3 = point(px(w * 0.20), px(h * 0.30));
+    app.press("id:chart-tool-hline").expect("hline tool");
+    app.press_at("id:chart-canvas-container", p3)
+        .expect("place");
+    app.press_key("escape").expect("cursor");
+    app.press_at("id:chart-canvas-container", p3)
+        .expect("select");
+    app.wait_for("id:drawing-floating-toolbar")
+        .expect("toolbar");
+    app.press_at(
+        "id:chart-canvas-container",
+        point(px(w * 0.20), px(h * 0.62)),
+    )
+    .expect("click empty space");
+    assert_eq!(
+        app.screen().count("id:drawing-floating-toolbar").unwrap(),
+        0
+    );
+    app.press_at("id:chart-canvas-container", p3)
+        .expect("reselect");
+    app.press_key("delete").expect("Delete key");
+    assert!(store.load_drawings(&key_1h).unwrap().is_empty());
+    assert_eq!(store.load_effective_drawings(&key_1h).unwrap().len(), 1);
+    assert_eq!(count_visible_windows_for_current_process(), 0);
+
+    *TEST_HARNESS_CONFIG.lock().unwrap() = None;
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn parse_ms(rfc3339: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(rfc3339)
+        .unwrap()
+        .timestamp_millis()
 }

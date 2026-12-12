@@ -18,12 +18,12 @@ use crate::chart_page::indicators::{
     format_indicator_price, format_macd_value, format_optional_volume, format_rsi_value,
     IndicatorPalette, IndicatorReadout,
 };
-use crate::chart_page::renderer::KlineRenderTheme;
+use crate::chart_page::renderer::{hex_to_hsla, KlineRenderTheme};
 use crate::icons::{
     icon_candlestick, icon_cursor, icon_hline, icon_panel_left, icon_refresh, icon_ruler,
-    icon_trash, icon_trendline, icon_undo,
+    icon_settings, icon_trash, icon_trendline, icon_undo,
 };
-use crate::settings::{ActivePage, SubIndicator};
+use crate::settings::{ActivePage, RightSidebarTool, SubIndicator};
 use crate::state::{
     format_price, format_utc_timestamp, format_volume, ChartReadoutSnapshot, WorkspaceState,
 };
@@ -743,7 +743,29 @@ pub fn chart_tools_row(
             "BOLL",
             |p| p.show_boll,
             |p| p.show_boll = !p.show_boll,
-        ));
+        ))
+        .child(
+            button()
+                .test_id("chart-open-indicator-settings")
+                .variant(ButtonVariant::Ghost)
+                .size(UiSize::Xs)
+                .icon_only(true)
+                .accessibility_label("指标参数设置")
+                .tooltip(
+                    tooltip()
+                        .placement(Placement::Bottom)
+                        .child("指标参数、颜色与线宽"),
+                )
+                .on_press(move |_: &LbPressEvent| {
+                    let already_open = state.right_sidebar_open.get_untracked()
+                        && state.right_sidebar_tool.get_untracked()
+                            == RightSidebarTool::ChartDisplay;
+                    if !already_open {
+                        state.toggle_right_tool(RightSidebarTool::ChartDisplay);
+                    }
+                })
+                .child(icon_settings(12.0)),
+        );
 
     let mut tools = view()
         .test_id("chart-drawing-toolbar")
@@ -879,39 +901,35 @@ pub fn indicator_readout_entries(
     palette: &IndicatorPalette,
 ) -> Vec<(String, Hsla)> {
     let mut entries = Vec::new();
+    let cfg = &prefs.indicators;
+    let fallback = palette.rsi_guide;
     if prefs.show_ma {
-        entries.push((
-            format!("MA7 {}", format_indicator_price(readout.ma7)),
-            palette.ma7,
-        ));
-        entries.push((
-            format!("MA25 {}", format_indicator_price(readout.ma25)),
-            palette.ma25,
-        ));
-        entries.push((
-            format!("MA99 {}", format_indicator_price(readout.ma99)),
-            palette.ma99,
-        ));
+        for line in &readout.ma {
+            entries.push((
+                format!("{} {}", line.label, format_indicator_price(line.value)),
+                hex_to_hsla(&line.color, fallback),
+            ));
+        }
     }
     if prefs.show_ema {
-        entries.push((
-            format!("EMA12 {}", format_indicator_price(readout.ema12)),
-            palette.ema12,
-        ));
-        entries.push((
-            format!("EMA26 {}", format_indicator_price(readout.ema26)),
-            palette.ema26,
-        ));
+        for line in &readout.ema {
+            entries.push((
+                format!("{} {}", line.label, format_indicator_price(line.value)),
+                hex_to_hsla(&line.color, fallback),
+            ));
+        }
     }
     if prefs.show_boll {
         entries.push((
             format!(
-                "BOLL 上 {} 中 {} 下 {}",
+                "BOLL({},{:.1}) 上 {} 中 {} 下 {}",
+                cfg.boll.clamped_period(),
+                cfg.boll.std_dev(),
                 format_indicator_price(readout.boll_upper),
                 format_indicator_price(readout.boll_mid),
                 format_indicator_price(readout.boll_lower)
             ),
-            palette.boll_upper,
+            hex_to_hsla(&cfg.boll.middle.color, fallback),
         ));
     }
     match prefs.effective_sub_indicator() {
@@ -922,20 +940,24 @@ pub fn indicator_readout_entries(
         SubIndicator::Macd => {
             entries.push((
                 format!("DIF {}", format_macd_value(readout.macd_dif)),
-                palette.macd_dif,
+                hex_to_hsla(&cfg.macd.dif.color, fallback),
             ));
             entries.push((
                 format!("DEA {}", format_macd_value(readout.macd_dea)),
-                palette.macd_dea,
+                hex_to_hsla(&cfg.macd.dea.color, fallback),
             ));
             entries.push((
                 format!("MACD柱 {}", format_macd_value(readout.macd_hist)),
-                palette.rsi_guide,
+                hex_to_hsla(&cfg.macd.hist.color, fallback),
             ));
         }
         SubIndicator::Rsi => entries.push((
-            format!("RSI14 {}", format_rsi_value(readout.rsi14)),
-            palette.rsi,
+            format!(
+                "RSI{} {}",
+                cfg.rsi.clamped_period(),
+                format_rsi_value(readout.rsi)
+            ),
+            hex_to_hsla(&cfg.rsi.line.color, fallback),
         )),
         SubIndicator::None => {}
     }

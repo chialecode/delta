@@ -1,19 +1,15 @@
 //! Pure-Rust deterministic technical indicators (`MA`, `EMA`, `BOLL`, `MACD`, `RSI`),
-//! precomputed candle caches, and legend formatting for DELTA's K-line chart.
+//! precomputed candle caches driven by the user's [`ChartIndicatorsConfig`], and legend
+//! formatting for DELTA's K-line chart.
 
 use delta_app::market_data::Candle;
 use nsh_core::prelude::{rgb, Hsla};
 
+use crate::settings::{ChartIndicatorsConfig, MaLineConfig};
 use crate::state::{format_price, format_volume};
 
-pub const MA_PERIODS: [usize; 3] = [7, 25, 99];
-pub const EMA_PERIODS: [usize; 2] = [12, 26];
-pub const BOLL_PERIOD: usize = 20;
-pub const BOLL_STD_MULT: f64 = 2.0;
-pub const MACD_FAST: usize = 12;
-pub const MACD_SLOW: usize = 26;
-pub const MACD_SIGNAL: usize = 9;
-pub const RSI_PERIOD: usize = 14;
+/// Fallback stroke color used when a persisted hex color is malformed.
+pub const FALLBACK_INDICATOR_COLOR: &str = "#3B82F6";
 
 /// Bollinger Bands series (`upper`, `middle`, `lower`) aligned 1:1 with the input candle slice.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -23,7 +19,8 @@ pub struct BollSeries {
     pub lower: Vec<Option<f64>>,
 }
 
-/// MACD(12, 26, 9) series (`dif`, `dea`, `hist = dif - dea`) aligned 1:1 with the input candle slice.
+/// MACD(fast, slow, signal) series (`dif`, `dea`, `hist = dif - dea`) aligned 1:1 with the
+/// input candle slice.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MacdSeries {
     pub dif: Vec<Option<f64>>,
@@ -31,140 +28,151 @@ pub struct MacdSeries {
     pub hist: Vec<Option<f64>>,
 }
 
+/// One computed MA / EMA line carrying its configured period, visibility, color and width.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ComputedMaLine {
+    pub period: usize,
+    pub enabled: bool,
+    pub color: String,
+    pub width_px: f32,
+    pub values: Vec<Option<f64>>,
+}
+
+impl ComputedMaLine {
+    fn from_config(line: &MaLineConfig, values: Vec<Option<f64>>) -> Self {
+        Self {
+            period: line.clamped_period(),
+            enabled: line.enabled,
+            color: line.normalized_color(FALLBACK_INDICATOR_COLOR),
+            width_px: line.width_px(),
+            values,
+        }
+    }
+}
+
 /// Precomputed cache of all supported technical indicators for a loaded candle series.
-/// Computed once per dataset load/revision rather than per frame.
+/// Computed once per dataset load/revision or indicator-config change rather than per frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IndicatorCache {
-    pub ma7: Vec<Option<f64>>,
-    pub ma25: Vec<Option<f64>>,
-    pub ma99: Vec<Option<f64>>,
-    pub ema12: Vec<Option<f64>>,
-    pub ema26: Vec<Option<f64>>,
+    /// The exact configuration these series were computed with.
+    pub config: ChartIndicatorsConfig,
+    pub ma_lines: Vec<ComputedMaLine>,
+    pub ema_lines: Vec<ComputedMaLine>,
     pub boll: BollSeries,
     pub macd: MacdSeries,
-    pub rsi14: Vec<Option<f64>>,
+    pub rsi: Vec<Option<f64>>,
 }
 
 impl IndicatorCache {
-    /// Compute all supported indicators deterministically from `candles`.
-    pub fn compute(candles: &[Candle]) -> Self {
+    /// Compute all supported indicators deterministically from `candles` using `cfg`.
+    pub fn compute(candles: &[Candle], cfg: &ChartIndicatorsConfig) -> Self {
+        let ma_lines = cfg
+            .ma
+            .lines
+            .iter()
+            .map(|line| {
+                ComputedMaLine::from_config(line, compute_sma(candles, line.clamped_period()))
+            })
+            .collect();
+        let ema_lines = cfg
+            .ema
+            .lines
+            .iter()
+            .map(|line| {
+                ComputedMaLine::from_config(line, compute_ema(candles, line.clamped_period()))
+            })
+            .collect();
+        let (fast, slow, signal) = cfg.macd.clamped_periods();
         Self {
-            ma7: compute_sma(candles, MA_PERIODS[0]),
-            ma25: compute_sma(candles, MA_PERIODS[1]),
-            ma99: compute_sma(candles, MA_PERIODS[2]),
-            ema12: compute_ema(candles, EMA_PERIODS[0]),
-            ema26: compute_ema(candles, EMA_PERIODS[1]),
-            boll: compute_boll(candles, BOLL_PERIOD, BOLL_STD_MULT),
-            macd: compute_macd(candles, MACD_FAST, MACD_SLOW, MACD_SIGNAL),
-            rsi14: compute_rsi(candles, RSI_PERIOD),
+            config: cfg.clone(),
+            ma_lines,
+            ema_lines,
+            boll: compute_boll(candles, cfg.boll.clamped_period(), cfg.boll.std_dev()),
+            macd: compute_macd(candles, fast, slow, signal),
+            rsi: compute_rsi(candles, cfg.rsi.clamped_period()),
         }
     }
 
     /// Extract indicator values at bar index `idx` (falling back safely to `None` when out of bounds).
     pub fn readout_at(&self, candles: &[Candle], idx: usize) -> IndicatorReadout {
         let get = |series: &[Option<f64>]| series.get(idx).copied().flatten();
+        let lines = |list: &[ComputedMaLine], prefix: &str| -> Vec<LineReadout> {
+            list.iter()
+                .filter(|line| line.enabled)
+                .map(|line| LineReadout {
+                    label: format!("{prefix}{}", line.period),
+                    color: line.color.clone(),
+                    value: get(&line.values),
+                })
+                .collect()
+        };
         let volume = candles.get(idx).map(|c| c.volume).filter(|v| v.is_finite());
         IndicatorReadout {
-            ma7: get(&self.ma7),
-            ma25: get(&self.ma25),
-            ma99: get(&self.ma99),
-            ema12: get(&self.ema12),
-            ema26: get(&self.ema26),
+            ma: lines(&self.ma_lines, "MA"),
+            ema: lines(&self.ema_lines, "EMA"),
             boll_upper: get(&self.boll.upper),
             boll_mid: get(&self.boll.middle),
             boll_lower: get(&self.boll.lower),
             macd_dif: get(&self.macd.dif),
             macd_dea: get(&self.macd.dea),
             macd_hist: get(&self.macd.hist),
-            rsi14: get(&self.rsi14),
+            rsi: get(&self.rsi),
             volume,
         }
     }
 }
 
+/// One labelled MA / EMA value in the live legend (`MA7 46,812.40`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LineReadout {
+    pub label: String,
+    pub color: String,
+    pub value: Option<f64>,
+}
+
 /// Hovered or latest indicator values displayed in the live chart legend strip.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct IndicatorReadout {
-    pub ma7: Option<f64>,
-    pub ma25: Option<f64>,
-    pub ma99: Option<f64>,
-    pub ema12: Option<f64>,
-    pub ema26: Option<f64>,
+    /// Enabled MA lines in configured order.
+    pub ma: Vec<LineReadout>,
+    /// Enabled EMA lines in configured order.
+    pub ema: Vec<LineReadout>,
     pub boll_upper: Option<f64>,
     pub boll_mid: Option<f64>,
     pub boll_lower: Option<f64>,
     pub macd_dif: Option<f64>,
     pub macd_dea: Option<f64>,
     pub macd_hist: Option<f64>,
-    pub rsi14: Option<f64>,
+    pub rsi: Option<f64>,
     pub volume: Option<f64>,
 }
 
-/// Indicator stroke & fill palette adapted for Light and Dark modes.
+/// Neutral indicator chrome (guides, band fills) adapted for Light and Dark modes. Line colors
+/// themselves come from the user's [`ChartIndicatorsConfig`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IndicatorPalette {
-    pub ma7: Hsla,
-    pub ma25: Hsla,
-    pub ma99: Hsla,
-    pub ema12: Hsla,
-    pub ema26: Hsla,
-    pub boll_upper: Hsla,
-    pub boll_mid: Hsla,
-    pub boll_lower: Hsla,
-    pub boll_fill: Hsla,
-    pub macd_dif: Hsla,
-    pub macd_dea: Hsla,
-    pub rsi: Hsla,
-    pub rsi_band_fill: Hsla,
+    /// Alpha applied to the BOLL upper color for the translucent band envelope.
+    pub boll_fill_alpha: f32,
+    /// Alpha applied to the RSI line color for the overbought/oversold band.
+    pub rsi_band_alpha: f32,
+    /// Dashed reference guides (RSI bounds) and neutral legend entries (VOL).
     pub rsi_guide: Hsla,
-    pub drawing_hline: Hsla,
-    pub drawing_trend: Hsla,
 }
 
 impl IndicatorPalette {
     pub fn light() -> Self {
-        let boll_edge: Hsla = rgb(0x6366F1).into();
-        let rsi_color: Hsla = rgb(0x7C3AED).into();
         Self {
-            ma7: rgb(0xD97706).into(),
-            ma25: rgb(0x0284C7).into(),
-            ma99: rgb(0x9333EA).into(),
-            ema12: rgb(0x0D9488).into(),
-            ema26: rgb(0xEA580C).into(),
-            boll_upper: boll_edge,
-            boll_mid: rgb(0xD97706).into(),
-            boll_lower: boll_edge,
-            boll_fill: boll_edge.alpha(0.08),
-            macd_dif: rgb(0x2563EB).into(),
-            macd_dea: rgb(0xD97706).into(),
-            rsi: rsi_color,
-            rsi_band_fill: rsi_color.alpha(0.06),
+            boll_fill_alpha: 0.08,
+            rsi_band_alpha: 0.06,
             rsi_guide: rgb(0x94A3B8).into(),
-            drawing_hline: rgb(0x2563EB).into(),
-            drawing_trend: rgb(0xD97706).into(),
         }
     }
 
     pub fn dark() -> Self {
-        let boll_edge: Hsla = rgb(0x818CF8).into();
-        let rsi_color: Hsla = rgb(0xA78BFA).into();
         Self {
-            ma7: rgb(0xFBBF24).into(),
-            ma25: rgb(0x38BDF8).into(),
-            ma99: rgb(0xC084FC).into(),
-            ema12: rgb(0x2DD4BF).into(),
-            ema26: rgb(0xFB923C).into(),
-            boll_upper: boll_edge,
-            boll_mid: rgb(0xFBBF24).into(),
-            boll_lower: boll_edge,
-            boll_fill: boll_edge.alpha(0.11),
-            macd_dif: rgb(0x60A5FA).into(),
-            macd_dea: rgb(0xFBBF24).into(),
-            rsi: rsi_color,
-            rsi_band_fill: rsi_color.alpha(0.09),
+            boll_fill_alpha: 0.11,
+            rsi_band_alpha: 0.09,
             rsi_guide: rgb(0x64748B).into(),
-            drawing_hline: rgb(0x60A5FA).into(),
-            drawing_trend: rgb(0xFBBF24).into(),
         }
     }
 

@@ -3,15 +3,17 @@
 
 use std::ops::Range;
 
-use delta_app::market_data::{Candle, ChartDrawing, Timeframe};
+use delta_app::market_data::{
+    Candle, ChartDrawing, DrawingLineStyle, DrawingStyle, Timeframe, DEFAULT_DRAWING_COLOR,
+};
 use nsh_core::canvas::{CanvasNode, CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 use nsh_core::FontVariant;
 use nsh_longbridge::theme::{semantic, Theme};
 
 use crate::chart_page::drawings::{
-    compute_measure_stats, format_measure_label, time_ms_to_screen_x, DrawingPreview, DrawingTool,
-    MeasureStats,
+    compute_measure_stats, drawing_screen_shape, format_measure_label, time_ms_to_screen_x,
+    DrawingPreview, DrawingScreenShape, DrawingTool, MeasureStats,
 };
 use crate::chart_page::indicators::{
     format_macd_value, BollSeries, IndicatorCache, IndicatorPalette, MacdSeries,
@@ -20,6 +22,7 @@ use crate::chart_page::viewport::{
     format_crosshair_timestamp, nice_price_ticks, price_to_y, time_ticks, visible_high_low,
     y_to_price, ChartLayout, ChartViewport,
 };
+use crate::settings::{parse_hex_color_rgb, IndicatorLineStyle, MacdConfig, RsiConfig};
 use crate::settings::{CandleColorScheme, ChartDisplayPrefs, SubIndicator};
 use crate::state::format_price;
 
@@ -120,13 +123,48 @@ impl KlineRenderTheme {
     }
 }
 
-/// Optional overlays (technical indicators, persisted drawings, and live drawing preview)
-/// layered on top of the base candlestick chart.
+/// Convert a `#RGB` / `#RRGGBB` hex string into [`Hsla`], or `fallback` when malformed.
+pub fn hex_to_hsla(hex: &str, fallback: Hsla) -> Hsla {
+    match parse_hex_color_rgb(hex) {
+        Some((r, g, b)) => rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into(),
+        None => fallback,
+    }
+}
+
+fn default_drawing_color() -> Hsla {
+    rgb(0x3B82F6).into()
+}
+
+/// Stroke color of a drawing from its persisted style.
+pub fn drawing_stroke_color(style: &DrawingStyle) -> Hsla {
+    hex_to_hsla(&style.color, default_drawing_color())
+}
+
+/// Canvas dash pattern for a drawing line style.
+pub fn line_dash_pattern(style: DrawingLineStyle) -> &'static [Points] {
+    const SOLID: [Points; 0] = [];
+    const DASHED: [Points; 2] = [Points(6.0), Points(4.0)];
+    const DOTTED: [Points; 2] = [Points(2.0), Points(3.0)];
+    match style {
+        DrawingLineStyle::Solid => &SOLID,
+        DrawingLineStyle::Dashed => &DASHED,
+        DrawingLineStyle::Dotted => &DOTTED,
+    }
+}
+
+fn style_color(style: &IndicatorLineStyle) -> Hsla {
+    hex_to_hsla(&style.color, default_drawing_color())
+}
+
+/// Optional overlays (technical indicators, persisted drawings, selection, and live drawing
+/// preview) layered on top of the base candlestick chart.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ChartOverlays<'a> {
     pub indicators: Option<&'a IndicatorCache>,
     pub drawings: &'a [ChartDrawing],
     pub preview: Option<DrawingPreview>,
+    /// Id of the drawing currently selected in the floating toolbar (draws anchor handles).
+    pub selected_drawing_id: Option<&'a str>,
 }
 
 /// Whether `prefs` enable any overlay or sub-pane that requires an [`IndicatorCache`].
@@ -156,7 +194,8 @@ pub fn build_kline_painter(
     theme: &KlineRenderTheme,
     dataset_label: &str,
 ) -> Painter {
-    let cache = needs_indicator_cache(prefs).then(|| IndicatorCache::compute(candles));
+    let cache =
+        needs_indicator_cache(prefs).then(|| IndicatorCache::compute(candles, &prefs.indicators));
     let overlays = ChartOverlays {
         indicators: cache.as_ref(),
         ..ChartOverlays::default()
@@ -334,18 +373,19 @@ pub fn build_kline_painter_with_overlays(
                     p = draw_macd_pane(
                         p,
                         &cache.macd,
+                        &cache.config.macd,
                         visible_range.clone(),
                         viewport,
                         &layout,
                         body_width,
                         theme,
-                        &palette,
                     );
                 }
                 SubIndicator::Rsi => {
                     p = draw_rsi_pane(
                         p,
-                        &cache.rsi14,
+                        &cache.rsi,
+                        &cache.config.rsi,
                         visible_range.clone(),
                         viewport,
                         &layout,
@@ -378,6 +418,7 @@ pub fn build_kline_painter_with_overlays(
     // 4a. Bollinger band translucent envelope beneath candles.
     if prefs.show_boll {
         if let Some(cache) = overlays.indicators {
+            let edge = &cache.config.boll.upper;
             p = draw_band_fill(
                 p,
                 &cache.boll,
@@ -385,7 +426,7 @@ pub fn build_kline_painter_with_overlays(
                 viewport,
                 layout.plot_width,
                 price_map,
-                palette.boll_fill,
+                style_color(edge).alpha(palette.boll_fill_alpha),
             );
         }
     }
@@ -446,18 +487,35 @@ pub fn build_kline_painter_with_overlays(
         let pw = layout.plot_width;
         let mut lines: Vec<(&[Option<f64>], Hsla, f32)> = Vec::new();
         if prefs.show_boll {
-            lines.push((&cache.boll.upper, palette.boll_upper, 1.0));
-            lines.push((&cache.boll.middle, palette.boll_mid, 1.0));
-            lines.push((&cache.boll.lower, palette.boll_lower, 1.0));
+            let boll_cfg = &cache.config.boll;
+            for (series, style) in [
+                (&cache.boll.upper, &boll_cfg.upper),
+                (&cache.boll.middle, &boll_cfg.middle),
+                (&cache.boll.lower, &boll_cfg.lower),
+            ] {
+                if style.enabled {
+                    lines.push((series, style_color(style), style.width_px()));
+                }
+            }
         }
+        let fallback = default_drawing_color();
         if prefs.show_ma {
-            lines.push((&cache.ma7, palette.ma7, 1.2));
-            lines.push((&cache.ma25, palette.ma25, 1.2));
-            lines.push((&cache.ma99, palette.ma99, 1.2));
+            for line in cache.ma_lines.iter().filter(|l| l.enabled) {
+                lines.push((
+                    &line.values,
+                    hex_to_hsla(&line.color, fallback),
+                    line.width_px,
+                ));
+            }
         }
         if prefs.show_ema {
-            lines.push((&cache.ema12, palette.ema12, 1.2));
-            lines.push((&cache.ema26, palette.ema26, 1.2));
+            for line in cache.ema_lines.iter().filter(|l| l.enabled) {
+                lines.push((
+                    &line.values,
+                    hex_to_hsla(&line.color, fallback),
+                    line.width_px,
+                ));
+            }
         }
         for (series, stroke, line_w) in lines {
             p = draw_series_line(
@@ -477,17 +535,17 @@ pub fn build_kline_painter_with_overlays(
     p = draw_chart_drawings(
         p,
         overlays.drawings,
+        overlays.selected_drawing_id,
         candles,
         timeframe,
         viewport,
         &layout,
         price_map,
         theme,
-        &palette,
     );
     if let Some(preview) = overlays.preview {
         p = draw_drawing_preview(
-            p, &preview, candles, timeframe, viewport, &layout, price_map, theme, &palette,
+            p, &preview, candles, timeframe, viewport, &layout, price_map, theme,
         );
     }
 
@@ -629,7 +687,7 @@ pub fn build_kline_painter_with_overlays(
             p = draw_sub_pane_axis_labels(p, cache, visible_range.clone(), &layout, theme);
         }
     }
-    p = draw_hline_price_tags(p, overlays.drawings, &layout, price_map, theme, &palette);
+    p = draw_hline_price_tags(p, overlays.drawings, &layout, price_map, theme);
 
     // 8. Interactive Crosshair (dashed lines snapped to hovered bar + contrasting axis pills).
     let mut hovered_desc = String::new();
@@ -713,6 +771,15 @@ pub fn build_kline_painter_with_overlays(
     overlay_desc.push_str(&format!(" · 副图 {}", layout.sub_indicator.label()));
     if !overlays.drawings.is_empty() {
         overlay_desc.push_str(&format!(" · 画线 {}", overlays.drawings.len()));
+    }
+    if let Some(selected) = overlays
+        .selected_drawing_id
+        .and_then(|id| overlays.drawings.iter().find(|d| d.id() == id))
+    {
+        overlay_desc.push_str(" · 选中画线");
+        if selected.is_locked() {
+            overlay_desc.push_str(" · 已锁定");
+        }
     }
     if overlays.preview.is_some() {
         overlay_desc.push_str(" · 绘制中");
@@ -1029,12 +1096,12 @@ fn macd_bounds(macd: &MacdSeries, range: Range<usize>) -> Option<(f64, f64)> {
 fn draw_macd_pane(
     mut p: Painter,
     macd: &MacdSeries,
+    cfg: &MacdConfig,
     range: Range<usize>,
     viewport: &ChartViewport,
     layout: &ChartLayout,
     body_width: f32,
     theme: &KlineRenderTheme,
-    palette: &IndicatorPalette,
 ) -> Painter {
     p = draw_sub_pane_separator(p, layout, theme);
     p = clip_sub_pane(p, layout);
@@ -1049,61 +1116,64 @@ fn draw_macd_pane(
             .line_to(layout.y_axis_left, zero_y)
             .stroke();
 
-        let bar_w = (body_width * 0.72).max(1.0);
-        for (idx, value) in macd
-            .hist
-            .iter()
-            .enumerate()
-            .take(range.end)
-            .skip(range.start)
-        {
-            let Some(h) = value.filter(|v| v.is_finite()) else {
-                continue;
-            };
-            let cx = viewport.bar_center_x(idx, layout.plot_width);
-            let y = map.y(h);
-            let (bar_top, bar_h) = if y < zero_y {
-                (y, zero_y - y)
-            } else {
-                (zero_y, y - zero_y)
-            };
-            let bar_color = if h >= 0.0 {
-                theme.up_color.alpha(0.65)
-            } else {
-                theme.down_color.alpha(0.65)
-            };
-            p = p
-                .fill_color(bar_color)
-                .fill_rect(cx - bar_w * 0.5, bar_top, bar_w, bar_h.max(1.0));
+        if cfg.hist.enabled {
+            let hist_color = style_color(&cfg.hist);
+            let bar_w = (body_width * 0.72 * cfg.hist.width_px().clamp(0.5, 3.0)).max(1.0);
+            for (idx, value) in macd
+                .hist
+                .iter()
+                .enumerate()
+                .take(range.end)
+                .skip(range.start)
+            {
+                let Some(h) = value.filter(|v| v.is_finite()) else {
+                    continue;
+                };
+                let cx = viewport.bar_center_x(idx, layout.plot_width);
+                let y = map.y(h);
+                let (bar_top, bar_h) = if y < zero_y {
+                    (y, zero_y - y)
+                } else {
+                    (zero_y, y - zero_y)
+                };
+                let bar_color = if h >= 0.0 {
+                    hist_color.alpha(0.75)
+                } else {
+                    hist_color.alpha(0.35)
+                };
+                p = p.fill_color(bar_color).fill_rect(
+                    cx - bar_w * 0.5,
+                    bar_top,
+                    bar_w,
+                    bar_h.max(1.0),
+                );
+            }
         }
-        p = draw_series_line(
-            p,
-            &macd.dif,
-            range.clone(),
-            viewport,
-            layout.plot_width,
-            map,
-            palette.macd_dif,
-            1.2,
-        );
-        p = draw_series_line(
-            p,
-            &macd.dea,
-            range,
-            viewport,
-            layout.plot_width,
-            map,
-            palette.macd_dea,
-            1.2,
-        );
+        for (series, style) in [(&macd.dif, &cfg.dif), (&macd.dea, &cfg.dea)] {
+            if style.enabled {
+                p = draw_series_line(
+                    p,
+                    series,
+                    range.clone(),
+                    viewport,
+                    layout.plot_width,
+                    map,
+                    style_color(style),
+                    style.width_px(),
+                );
+            }
+        }
     }
-    p = draw_sub_pane_title(p, layout, "MACD(12,26,9)", theme);
+    let (fast, slow, signal) = cfg.clamped_periods();
+    p = draw_sub_pane_title(p, layout, &format!("MACD({fast},{slow},{signal})"), theme);
     p.restore()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_rsi_pane(
     mut p: Painter,
     rsi: &[Option<f64>],
+    cfg: &RsiConfig,
     range: Range<usize>,
     viewport: &ChartViewport,
     layout: &ChartLayout,
@@ -1112,40 +1182,46 @@ fn draw_rsi_pane(
 ) -> Painter {
     p = draw_sub_pane_separator(p, layout, theme);
     p = clip_sub_pane(p, layout);
+    let (oversold, overbought) = cfg.clamped_bounds();
+    let line_color = style_color(&cfg.line);
     let map = sub_pane_map(layout, 0.0, 100.0);
-    let y70 = map.y(70.0);
-    let y30 = map.y(30.0);
-    let guide70 = y70.round() + 0.5;
-    let guide30 = y30.round() + 0.5;
-    p = p.fill_color(palette.rsi_band_fill).fill_rect(
-        layout.plot_left,
-        y70,
-        layout.plot_width,
-        (y30 - y70).max(0.0),
-    );
+    let y_ob = map.y(f64::from(overbought));
+    let y_os = map.y(f64::from(oversold));
+    let guide_ob = y_ob.round() + 0.5;
+    let guide_os = y_os.round() + 0.5;
+    p = p
+        .fill_color(line_color.alpha(palette.rsi_band_alpha))
+        .fill_rect(
+            layout.plot_left,
+            y_ob,
+            layout.plot_width,
+            (y_os - y_ob).max(0.0),
+        );
     p = p
         .save()
         .stroke_color(palette.rsi_guide)
         .line_width(1.0_f32)
         .line_dash(&[px(4.0), px(3.0)])
         .begin_path()
-        .move_to(layout.plot_left, guide70)
-        .line_to(layout.y_axis_left, guide70)
-        .move_to(layout.plot_left, guide30)
-        .line_to(layout.y_axis_left, guide30)
+        .move_to(layout.plot_left, guide_ob)
+        .line_to(layout.y_axis_left, guide_ob)
+        .move_to(layout.plot_left, guide_os)
+        .line_to(layout.y_axis_left, guide_os)
         .stroke()
         .restore();
-    p = draw_series_line(
-        p,
-        rsi,
-        range,
-        viewport,
-        layout.plot_width,
-        map,
-        palette.rsi,
-        1.3,
-    );
-    p = draw_sub_pane_title(p, layout, "RSI(14)", theme);
+    if cfg.line.enabled {
+        p = draw_series_line(
+            p,
+            rsi,
+            range,
+            viewport,
+            layout.plot_width,
+            map,
+            line_color,
+            cfg.line.width_px(),
+        );
+    }
+    p = draw_sub_pane_title(p, layout, &format!("RSI({})", cfg.clamped_period()), theme);
     p.restore()
 }
 
@@ -1177,14 +1253,33 @@ fn draw_sub_pane_axis_labels(
             }
         }
         SubIndicator::Rsi => {
+            let (oversold, overbought) = cache.config.rsi.clamped_bounds();
             let map = sub_pane_map(layout, 0.0, 100.0);
             p = p
-                .fill_text("70", label_x, map.y(70.0))
-                .fill_text("30", label_x, map.y(30.0));
+                .fill_text(
+                    &overbought.to_string(),
+                    label_x,
+                    map.y(f64::from(overbought)),
+                )
+                .fill_text(&oversold.to_string(), label_x, map.y(f64::from(oversold)));
         }
         SubIndicator::Volume | SubIndicator::None => {}
     }
     p
+}
+
+fn stroke_with_style(
+    p: Painter,
+    stroke: Hsla,
+    width: f32,
+    dash: &[Points],
+    path: impl FnOnce(Painter) -> Painter,
+) -> Painter {
+    let mut p = p.save().stroke_color(stroke).line_width(width.max(0.5));
+    if !dash.is_empty() {
+        p = p.line_dash(dash);
+    }
+    path(p.begin_path()).stroke().restore()
 }
 
 fn draw_trend_segment(
@@ -1192,22 +1287,18 @@ fn draw_trend_segment(
     start: (f32, f32),
     end: (f32, f32),
     stroke: Hsla,
-    dashed: bool,
+    width: f32,
+    dash: &[Points],
 ) -> Painter {
-    let mut p = p.save().stroke_color(stroke).line_width(1.5_f32);
-    if dashed {
-        p = p.line_dash(&[px(5.0), px(4.0)]);
-    }
-    p.begin_path()
-        .move_to(start.0, start.1)
-        .line_to(end.0, end.1)
-        .stroke()
-        .restore()
-        .fill_color(stroke)
-        .fill_rect(start.0 - 2.5, start.1 - 2.5, 5.0_f32, 5.0_f32)
-        .fill_rect(end.0 - 2.5, end.1 - 2.5, 5.0_f32, 5.0_f32)
+    stroke_with_style(p, stroke, width, dash, |p| {
+        p.move_to(start.0, start.1).line_to(end.0, end.1)
+    })
+    .fill_color(stroke)
+    .fill_rect(start.0 - 2.5, start.1 - 2.5, 5.0_f32, 5.0_f32)
+    .fill_rect(end.0 - 2.5, end.1 - 2.5, 5.0_f32, 5.0_f32)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_measure_box(
     p: Painter,
     start: (f32, f32),
@@ -1215,12 +1306,25 @@ fn draw_measure_box(
     stats: &MeasureStats,
     layout: &ChartLayout,
     theme: &KlineRenderTheme,
-    dashed: bool,
+    stroke: Option<(Hsla, f32, &[Points])>,
+    dashed_preview: bool,
 ) -> Painter {
     let accent = if stats.is_positive {
         theme.up_color
     } else {
         theme.down_color
+    };
+    let (edge, edge_w, dash): (Hsla, f32, &[Points]) = match stroke {
+        Some(s) => s,
+        None => (
+            accent.alpha(0.75),
+            1.0,
+            if dashed_preview {
+                &[Points(4.0), Points(3.0)]
+            } else {
+                &[]
+            },
+        ),
     };
     let left = start.0.min(end.0);
     let right = start.0.max(end.0).max(left + 1.0);
@@ -1229,24 +1333,16 @@ fn draw_measure_box(
     let mid_x = (left + right) * 0.5;
 
     let mut p = p
-        .fill_color(accent.alpha(0.12))
-        .fill_rect(left, top, right - left, bottom - top)
-        .save()
-        .stroke_color(accent.alpha(0.75))
-        .line_width(1.0_f32);
-    if dashed {
-        p = p.line_dash(&[px(4.0), px(3.0)]);
-    }
-    p = p
-        .stroke_rect(bounds(
+        .fill_color(edge.alpha(0.12))
+        .fill_rect(left, top, right - left, bottom - top);
+    p = stroke_with_style(p, edge, edge_w, dash, |p| {
+        p.rect(bounds(
             point(px(left), px(top)),
             size(px(right - left), px(bottom - top)),
         ))
-        .begin_path()
         .move_to(mid_x, start.1)
         .line_to(mid_x, end.1)
-        .stroke()
-        .restore();
+    });
 
     // Arrow head pointing from start price toward end price.
     let dir = if end.1 < start.1 { -1.0_f32 } else { 1.0_f32 };
@@ -1289,69 +1385,127 @@ fn draw_measure_box(
         .fill_text(&label, pill_x + pill_w * 0.5, pill_y + pill_h * 0.5 + 0.5)
 }
 
+/// Crisp circular selection anchor handle (canvas background fill + accent ring).
+fn draw_anchor_handle(
+    p: Painter,
+    at: (f32, f32),
+    accent: Hsla,
+    theme: &KlineRenderTheme,
+) -> Painter {
+    let r = 5.0_f32;
+    p.fill_color(theme.background)
+        .begin_path()
+        .round_rect(
+            bounds(
+                point(px(at.0 - r), px(at.1 - r)),
+                size(px(r * 2.0), px(r * 2.0)),
+            ),
+            px(r),
+        )
+        .fill()
+        .save()
+        .stroke_color(accent)
+        .line_width(2.0_f32)
+        .begin_path()
+        .round_rect(
+            bounds(
+                point(px(at.0 - r), px(at.1 - r)),
+                size(px(r * 2.0), px(r * 2.0)),
+            ),
+            px(r),
+        )
+        .stroke()
+        .restore()
+}
+
+/// Subtle lock badge drawn beside a selected locked drawing.
+fn draw_lock_badge(p: Painter, at: (f32, f32), accent: Hsla, theme: &KlineRenderTheme) -> Painter {
+    let (w, h) = (34.0_f32, 16.0_f32);
+    p.fill_color(accent.alpha(0.9))
+        .begin_path()
+        .round_rect(
+            bounds(point(px(at.0), px(at.1 - h - 4.0)), size(px(w), px(h))),
+            px(3.0),
+        )
+        .fill()
+        .fill_color(theme.badge_text_on_accent)
+        .font("600 10px Segoe UI")
+        .text_align(CanvasTextAlign::Center)
+        .text_baseline(CanvasTextBaseline::Middle)
+        .fill_text("已锁", at.0 + w * 0.5, at.1 - h * 0.5 - 3.5)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_chart_drawings(
     mut p: Painter,
     drawings: &[ChartDrawing],
+    selected_id: Option<&str>,
     candles: &[Candle],
     timeframe: Timeframe,
     viewport: &ChartViewport,
     layout: &ChartLayout,
     map: YMap,
     theme: &KlineRenderTheme,
-    palette: &IndicatorPalette,
 ) -> Painter {
-    let pw = layout.plot_width;
-    let screen_x = |time_ms: i64| time_ms_to_screen_x(candles, timeframe, time_ms, viewport, pw);
+    let bounds_pair = (map.min, map.max);
     for drawing in drawings {
-        match drawing {
-            ChartDrawing::HorizontalLine { price, .. } => {
-                if !price.is_finite() {
-                    continue;
-                }
-                let y = map.y(*price);
+        let style = drawing.style();
+        let stroke = drawing_stroke_color(style);
+        let width = style.line_width;
+        let dash = line_dash_pattern(style.line_style);
+        let selected = selected_id == Some(drawing.id());
+        let Some(shape) =
+            drawing_screen_shape(drawing, candles, timeframe, layout, viewport, bounds_pair)
+        else {
+            continue;
+        };
+        match (drawing, shape) {
+            (ChartDrawing::HorizontalLine { label, .. }, DrawingScreenShape::Horizontal { y }) => {
                 if y < layout.plot_top || y > layout.plot_bottom() {
                     continue;
                 }
                 let line_y = y.round() + 0.5;
-                p = p
-                    .stroke_color(palette.drawing_hline)
-                    .line_width(1.25_f32)
-                    .begin_path()
-                    .move_to(layout.plot_left, line_y)
-                    .line_to(layout.y_axis_left, line_y)
-                    .stroke();
+                p = stroke_with_style(p, stroke, width, dash, |p| {
+                    p.move_to(layout.plot_left, line_y)
+                        .line_to(layout.y_axis_left, line_y)
+                });
+                if let Some(text) = label.as_deref().filter(|s| !s.trim().is_empty()) {
+                    p = p
+                        .fill_color(stroke)
+                        .font("500 11px Segoe UI")
+                        .text_align(CanvasTextAlign::Left)
+                        .text_baseline(CanvasTextBaseline::Bottom)
+                        .fill_text(text, layout.plot_left + 6.0, line_y - 3.0);
+                }
+                if selected {
+                    let mid = layout.plot_left + layout.plot_width * 0.5;
+                    p = draw_anchor_handle(p, (layout.plot_left + 12.0, line_y), stroke, theme);
+                    p = draw_anchor_handle(p, (mid, line_y), stroke, theme);
+                    if style.locked {
+                        p = draw_lock_badge(p, (mid + 10.0, line_y), stroke, theme);
+                    }
+                }
             }
-            ChartDrawing::TrendLine {
-                start_time_ms,
-                start_price,
-                end_time_ms,
-                end_price,
-                ..
-            } => {
-                let (Some(x1), Some(x2)) = (screen_x(*start_time_ms), screen_x(*end_time_ms))
-                else {
-                    continue;
-                };
-                p = draw_trend_segment(
-                    p,
-                    (x1, map.y(*start_price)),
-                    (x2, map.y(*end_price)),
-                    palette.drawing_trend,
-                    false,
-                );
+            (ChartDrawing::TrendLine { .. }, DrawingScreenShape::Segment { start, end }) => {
+                p = draw_trend_segment(p, start, end, stroke, width, dash);
+                if selected {
+                    p = draw_anchor_handle(p, start, stroke, theme);
+                    p = draw_anchor_handle(p, end, stroke, theme);
+                    if style.locked {
+                        p = draw_lock_badge(p, (end.0 + 8.0, end.1), stroke, theme);
+                    }
+                }
             }
-            ChartDrawing::MeasureRange {
-                start_time_ms,
-                start_price,
-                end_time_ms,
-                end_price,
-                ..
-            } => {
-                let (Some(x1), Some(x2)) = (screen_x(*start_time_ms), screen_x(*end_time_ms))
-                else {
-                    continue;
-                };
+            (
+                ChartDrawing::MeasureRange {
+                    start_time_ms,
+                    start_price,
+                    end_time_ms,
+                    end_price,
+                    ..
+                },
+                DrawingScreenShape::Box { start, end },
+            ) => {
                 let stats = compute_measure_stats(
                     candles,
                     timeframe,
@@ -1362,14 +1516,23 @@ fn draw_chart_drawings(
                 );
                 p = draw_measure_box(
                     p,
-                    (x1, map.y(*start_price)),
-                    (x2, map.y(*end_price)),
+                    start,
+                    end,
                     &stats,
                     layout,
                     theme,
+                    Some((stroke, width, dash)),
                     false,
                 );
+                if selected {
+                    p = draw_anchor_handle(p, start, stroke, theme);
+                    p = draw_anchor_handle(p, end, stroke, theme);
+                    if style.locked {
+                        p = draw_lock_badge(p, (end.0 + 8.0, end.1), stroke, theme);
+                    }
+                }
             }
+            _ => {}
         }
     }
     p
@@ -1385,7 +1548,6 @@ fn draw_drawing_preview(
     layout: &ChartLayout,
     map: YMap,
     theme: &KlineRenderTheme,
-    palette: &IndicatorPalette,
 ) -> Painter {
     let pw = layout.plot_width;
     let (Some(x1), Some(x2)) = (
@@ -1394,10 +1556,12 @@ fn draw_drawing_preview(
     ) else {
         return p;
     };
+    let accent = hex_to_hsla(DEFAULT_DRAWING_COLOR, default_drawing_color());
     let start = (x1, map.y(preview.start.price));
     let end = (x2, map.y(preview.current.price));
+    let preview_dash = [px(5.0), px(4.0)];
     match preview.tool {
-        DrawingTool::TrendLine => draw_trend_segment(p, start, end, palette.drawing_trend, true),
+        DrawingTool::TrendLine => draw_trend_segment(p, start, end, accent, 1.5, &preview_dash),
         DrawingTool::MeasureRange => {
             let stats = compute_measure_stats(
                 candles,
@@ -1407,19 +1571,14 @@ fn draw_drawing_preview(
                 preview.current.time_ms,
                 preview.current.price,
             );
-            draw_measure_box(p, start, end, &stats, layout, theme, true)
+            draw_measure_box(p, start, end, &stats, layout, theme, None, true)
         }
         DrawingTool::HorizontalLine => {
             let line_y = end.1.round() + 0.5;
-            p.save()
-                .stroke_color(palette.drawing_hline)
-                .line_width(1.0_f32)
-                .line_dash(&[px(5.0), px(4.0)])
-                .begin_path()
-                .move_to(layout.plot_left, line_y)
-                .line_to(layout.y_axis_left, line_y)
-                .stroke()
-                .restore()
+            stroke_with_style(p, accent, 1.0, &preview_dash, |p| {
+                p.move_to(layout.plot_left, line_y)
+                    .line_to(layout.y_axis_left, line_y)
+            })
         }
         DrawingTool::Cursor => p,
     }
@@ -1431,10 +1590,9 @@ fn draw_hline_price_tags(
     layout: &ChartLayout,
     map: YMap,
     theme: &KlineRenderTheme,
-    palette: &IndicatorPalette,
 ) -> Painter {
     for drawing in drawings {
-        let ChartDrawing::HorizontalLine { price, .. } = drawing else {
+        let ChartDrawing::HorizontalLine { price, style, .. } = drawing else {
             continue;
         };
         if !price.is_finite() {
@@ -1449,7 +1607,7 @@ fn draw_hline_price_tags(
             layout,
             y.clamp(layout.plot_top + 10.0, layout.plot_bottom() - 10.0),
             &format_price(*price),
-            palette.drawing_hline,
+            drawing_stroke_color(style),
             theme.badge_text_on_accent,
         );
     }

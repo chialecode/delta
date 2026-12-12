@@ -1,8 +1,10 @@
 //! Interactive pure-Rust K-line candlestick chart page (`ChartPage`) and page-scoped
 //! right-sidebar tools (`ChartRightTool`: `ChartOverview` & `ChartDisplay`).
 
+pub mod drawing_toolbar;
 pub mod drawings;
 pub mod header;
+pub mod indicator_panel;
 pub mod indicators;
 pub mod renderer;
 pub mod viewport;
@@ -15,20 +17,25 @@ use delta_app::market_data::{Candle, ChartDrawing, DatasetKey, Timeframe};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 use nsh_longbridge::{
-    badge, button, separator, switch,
+    badge, button, separator,
     theme::{semantic, theme},
     BadgeVariant, ButtonVariant, PressEvent as LbPressEvent, Size as UiSize,
 };
 
+use crate::chart_page::drawing_toolbar::{
+    drawing_floating_toolbar, DrawingToolbarCtx, ToolbarPopover,
+};
 use crate::chart_page::drawings::{
-    handle_drawing_click, load_dataset_drawings, save_dataset_drawings, screen_point_to_anchor,
-    DrawingAnchor, DrawingClickOutcome, DrawingPreview, DrawingTool,
+    handle_drawing_click, hit_test_drawings, load_dataset_drawings, move_drawing,
+    screen_point_to_anchor, screen_point_to_data, DrawingAnchor, DrawingClickOutcome, DrawingHit,
+    DrawingPreview, DrawingTool, BODY_HIT_TOLERANCE_PX,
 };
 use crate::chart_page::header::{
-    apply_sub_indicator, chart_empty_state, chart_indicator_readout,
-    chart_missing_timeframe_banner, chart_ohlcv_bar, chart_sub_indicator_bar, chart_toolbar,
-    chart_tools_row, chart_update_status_banner, market_type_zh_label, timeframe_zh_label,
+    chart_empty_state, chart_indicator_readout, chart_missing_timeframe_banner, chart_ohlcv_bar,
+    chart_sub_indicator_bar, chart_toolbar, chart_tools_row, chart_update_status_banner,
+    market_type_zh_label, timeframe_zh_label,
 };
+use crate::chart_page::indicator_panel::chart_display_panel;
 use crate::chart_page::indicators::{IndicatorCache, IndicatorReadout};
 pub use crate::chart_page::renderer::{
     build_kline_painter, build_kline_painter_with_overlays, ChartOverlays, KlineRenderTheme,
@@ -38,9 +45,7 @@ pub use crate::chart_page::viewport::{
     ChartViewport, Y_AXIS_WIDTH,
 };
 use crate::chart_page::watchlist::{chart_watchlist, WatchlistMarketFilter};
-use crate::settings::{
-    ActivePage, CandleColorScheme, RightSidebarTool, ShellLayoutConfig, SubIndicator,
-};
+use crate::settings::{ActivePage, RightSidebarTool, ShellLayoutConfig, SubIndicator};
 use crate::state::{
     format_bytes, format_price, format_utc_timestamp, format_volume, ChartReadoutSnapshot,
     DownloadOutcome, WorkspaceState,
@@ -48,6 +53,16 @@ use crate::state::{
 
 const DEFAULT_CANVAS_WIDTH: f32 = 960.0;
 const DEFAULT_CANVAS_HEIGHT: f32 = 520.0;
+
+/// An in-progress pointer drag of a selected (unlocked) drawing or one of its handles.
+#[derive(Debug, Clone, PartialEq)]
+struct DrawingDrag {
+    hit: DrawingHit,
+    original: ChartDrawing,
+    /// `(logical_bar_index, price)` under the pointer when the drag began.
+    origin: (f64, f64),
+    moved: bool,
+}
 
 /// Props for [`ChartRightTool`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -169,15 +184,41 @@ pub fn ChartPage() -> impl IntoElement {
     let watchlist_filter: Signal<WatchlistMarketFilter> = signal(WatchlistMarketFilter::All);
     let gesture_active: Signal<bool> = signal(false);
     let gesture_placed: Signal<bool> = signal(false);
+    let selected_drawing_id: Signal<Option<String>> = signal(None);
+    let toolbar_pos: Signal<Option<(f32, f32)>> = signal(None);
+    let toolbar_popover: Signal<ToolbarPopover> = signal(ToolbarPopover::None);
+    let drawing_drag: Signal<Option<DrawingDrag>> = signal(None);
+
+    let toolbar_ctx = DrawingToolbarCtx {
+        state,
+        drawings,
+        selected: selected_drawing_id,
+        toolbar_pos,
+        popover: toolbar_popover,
+        canvas_size,
+        loaded_key,
+        status: update_status,
+    };
 
     on_key("escape", move |_| {
-        if pending_anchor.get_untracked().is_some() {
+        if toolbar_popover.get_untracked() != ToolbarPopover::None {
+            toolbar_popover.set(ToolbarPopover::None);
+        } else if selected_drawing_id.get_untracked().is_some() {
+            selected_drawing_id.set(None);
+        } else if pending_anchor.get_untracked().is_some() {
             pending_anchor.set(None);
         } else if active_tool.get_untracked() != DrawingTool::Cursor {
             active_tool.set(DrawingTool::Cursor);
         } else if state.right_sidebar_open.get_untracked() {
             state.close_right_sidebar();
         }
+    });
+    // Text inputs keep Backspace / Delete for themselves, so these only fire off-input.
+    on_key("delete", move |_| {
+        toolbar_ctx.delete_selected();
+    });
+    on_key("backspace", move |_| {
+        toolbar_ctx.delete_selected();
     });
 
     // Reload candles, indicators, and drawings from local `MarketDataStore` whenever dataset
@@ -188,9 +229,13 @@ pub fn ChartPage() -> impl IntoElement {
         let prev_key = loaded_key.get_untracked();
         let switched_dataset = prev_key != key;
 
+        let indicator_cfg = state.chart_display.with_untracked(|p| p.indicators.clone());
         let reset_empty = move |next_key: Option<DatasetKey>, error: Option<String>| {
             candles.set(Vec::new());
-            indicator_cache.set(IndicatorCache::default());
+            indicator_cache.set(IndicatorCache::compute(
+                &[],
+                &state.chart_display.with_untracked(|p| p.indicators.clone()),
+            ));
             load_error.set(error);
             loaded_key.set(next_key);
             viewport.set(ChartViewport::fit_latest(0));
@@ -199,6 +244,7 @@ pub fn ChartPage() -> impl IntoElement {
 
         if switched_dataset {
             pending_anchor.set(None);
+            drawing_drag.set(None);
             if pending_update.get_untracked().is_none() {
                 update_status.set(None);
             }
@@ -209,6 +255,13 @@ pub fn ChartPage() -> impl IntoElement {
                 }),
                 None => Vec::new(),
             };
+            // Keep a cross-timeframe synced drawing selected when it exists on the new timeframe.
+            if let Some(sel) = selected_drawing_id.get_untracked() {
+                if !loaded_drawings.iter().any(|d| d.id() == sel) {
+                    selected_drawing_id.set(None);
+                    toolbar_popover.set(ToolbarPopover::None);
+                }
+            }
             drawings.set(loaded_drawings);
         }
 
@@ -222,7 +275,7 @@ pub fn ChartPage() -> impl IntoElement {
                     Ok(loaded) => {
                         let prev_count = candles.with_untracked(|list| list.len());
                         let count = loaded.len();
-                        indicator_cache.set(IndicatorCache::compute(&loaded));
+                        indicator_cache.set(IndicatorCache::compute(&loaded, &indicator_cfg));
                         candles.set(loaded);
                         load_error.set(None);
                         loaded_key.set(Some(k.clone()));
@@ -243,6 +296,15 @@ pub fn ChartPage() -> impl IntoElement {
                 reset_empty(None, None);
                 missing_tf_notice.set(None);
             }
+        }
+    });
+
+    // Recompute indicator series live whenever the user edits indicator parameters or styles.
+    effect(move || {
+        let cfg = state.chart_display.with(|p| p.indicators.clone());
+        if indicator_cache.with_untracked(|cache| cache.config != cfg) {
+            let next = candles.with_untracked(|list| IndicatorCache::compute(list, &cfg));
+            indicator_cache.set(next);
         }
     });
 
@@ -357,30 +419,28 @@ pub fn ChartPage() -> impl IntoElement {
         }
     };
 
-    let persist_drawings = move || {
-        let Some(key) = loaded_key.get_untracked() else {
-            return;
-        };
-        let result = drawings.with_untracked(|list| save_dataset_drawings(state, &key, list));
-        if let Err(err) = result {
-            update_status.set(Some(Err(format!("保存画线失败：{err}"))));
-        }
-    };
+    let persist_drawings = move || toolbar_ctx.persist();
 
     let on_undo_drawing = move || {
         if pending_anchor.get_untracked().is_some() {
             pending_anchor.set(None);
             return;
         }
-        let mut changed = false;
-        drawings.update(|list| changed = list.pop().is_some());
-        if changed {
+        let mut removed: Option<ChartDrawing> = None;
+        drawings.update(|list| removed = list.pop());
+        if let Some(drawing) = removed {
+            if selected_drawing_id.get_untracked().as_deref() == Some(drawing.id()) {
+                selected_drawing_id.set(None);
+                toolbar_popover.set(ToolbarPopover::None);
+            }
             persist_drawings();
         }
     };
 
     let on_clear_drawings = move || {
         pending_anchor.set(None);
+        selected_drawing_id.set(None);
+        toolbar_popover.set(ToolbarPopover::None);
         if drawings.with_untracked(|list| list.is_empty()) {
             return;
         }
@@ -425,6 +485,54 @@ pub fn ChartPage() -> impl IntoElement {
         }
     };
 
+    // Current price-pane geometry: layout, viewport, timeframe and effective price bounds.
+    let geometry_now = move || -> Option<(ChartLayout, ChartViewport, Timeframe, (f64, f64))> {
+        let prefs = state.chart_display.get_untracked();
+        let layout = ChartLayout::compute_for_sub_indicator(
+            canvas_size.get_untracked(),
+            prefs.effective_sub_indicator(),
+        )?;
+        let vp = viewport.get_untracked();
+        let tf = loaded_key.get_untracked()?.timeframe;
+        let bounds = candles.with_untracked(|list| {
+            indicator_cache
+                .with_untracked(|cache| vp.effective_price_bounds(list, &prefs, Some(cache)))
+        });
+        Some((layout, vp, tf, bounds))
+    };
+
+    let hit_at = move |pt: Point<Points>| -> Option<DrawingHit> {
+        let (layout, vp, tf, bounds) = geometry_now()?;
+        candles.with_untracked(|list| {
+            drawings.with_untracked(|items| {
+                hit_test_drawings(
+                    pt,
+                    items,
+                    list,
+                    tf,
+                    &layout,
+                    &vp,
+                    bounds,
+                    BODY_HIT_TOLERANCE_PX,
+                )
+            })
+        })
+    };
+
+    let data_at = move |pt: Point<Points>| -> Option<(f64, f64)> {
+        let (layout, vp, _, bounds) = geometry_now()?;
+        screen_point_to_data(pt, &layout, &vp, bounds)
+    };
+
+    // Cursor-mode click: select the top-most drawing under the pointer, or deselect.
+    let select_at = move |pt: Point<Points>| {
+        let next = hit_at(pt).map(|hit| hit.id);
+        if selected_drawing_id.get_untracked() != next {
+            selected_drawing_id.set(next);
+            toolbar_popover.set(ToolbarPopover::None);
+        }
+    };
+
     let toolbar = chart_toolbar(
         state,
         missing_tf_notice,
@@ -458,6 +566,7 @@ pub fn ChartPage() -> impl IntoElement {
             };
             let tool = active_tool.get();
             let pending = pending_anchor.get();
+            let selected = selected_drawing_id.get();
             candles.with(|list| {
                 indicator_cache.with(|cache| {
                     drawings.with(|drawing_list| {
@@ -468,6 +577,7 @@ pub fn ChartPage() -> impl IntoElement {
                             indicators: Some(cache),
                             drawings: drawing_list,
                             preview,
+                            selected_drawing_id: selected.as_deref(),
                         };
                         build_kline_painter_with_overlays(
                             sz,
@@ -487,7 +597,7 @@ pub fn ChartPage() -> impl IntoElement {
         .w_full()
         .h_full();
 
-        view()
+        let canvas_container = view()
             .test_id("chart-canvas-container")
             .flex()
             .flex_1()
@@ -514,6 +624,7 @@ pub fn ChartPage() -> impl IntoElement {
             })
             .on_press(move |e: &nsh_core::PressEvent| {
                 if active_tool.get_untracked() == DrawingTool::Cursor {
+                    select_at(e.position);
                     return;
                 }
                 // Place at most once per pointer gesture, whichever of press / responder
@@ -530,16 +641,66 @@ pub fn ChartPage() -> impl IntoElement {
                 }
             })
             .claim_touches(TouchClaim::on_start())
-            .on_responder_grant(move |_e: &ResponderEvent| {
+            .on_responder_grant(move |e: &ResponderEvent| {
                 gesture_active.set(true);
                 gesture_placed.set(false);
                 if active_tool.get_untracked() != DrawingTool::Cursor {
                     return;
                 }
+                if let Some(hit) = hit_at(e.location) {
+                    let original = drawings
+                        .with_untracked(|list| list.iter().find(|d| d.id() == hit.id).cloned());
+                    if selected_drawing_id.get_untracked().as_deref() != Some(hit.id.as_str()) {
+                        selected_drawing_id.set(Some(hit.id.clone()));
+                        toolbar_popover.set(ToolbarPopover::None);
+                    }
+                    // Unlocked drawings move with the pointer; locked ones let the chart pan.
+                    if let (Some(original), Some(origin)) = (original, data_at(e.location)) {
+                        if !original.is_locked() {
+                            drawing_drag.set(Some(DrawingDrag {
+                                hit,
+                                original,
+                                origin,
+                                moved: false,
+                            }));
+                            hover_pos.set(None);
+                            return;
+                        }
+                    }
+                }
                 drag_start_idx.set(Some(viewport.get_untracked().start_idx));
                 hover_pos.set(None);
             })
             .on_responder_move(move |e: &ResponderEvent| {
+                if let Some(drag) = drawing_drag.get_untracked() {
+                    let (Some(current), Some(key)) =
+                        (data_at(e.location), loaded_key.get_untracked())
+                    else {
+                        return;
+                    };
+                    let next = move_drawing(
+                        &drag.original,
+                        drag.hit.part,
+                        current.0 - drag.origin.0,
+                        current.1 - drag.origin.1,
+                        key.timeframe,
+                    );
+                    let changed = next != drag.original;
+                    let id = drag.hit.id.clone();
+                    drawings.update(|list| {
+                        if let Some(d) = list.iter_mut().find(|d| d.id() == id) {
+                            *d = next;
+                        }
+                    });
+                    if changed && !drag.moved {
+                        drawing_drag.update(|d| {
+                            if let Some(d) = d {
+                                d.moved = true;
+                            }
+                        });
+                    }
+                    return;
+                }
                 let Some(origin_start) = drag_start_idx.get_untracked() else {
                     return;
                 };
@@ -556,15 +717,26 @@ pub fn ChartPage() -> impl IntoElement {
             .on_responder_release(move |e: &ResponderEvent| {
                 drag_start_idx.set(None);
                 gesture_active.set(false);
+                if let Some(drag) = drawing_drag.get_untracked() {
+                    drawing_drag.set(None);
+                    if drag.moved {
+                        persist_drawings();
+                    }
+                    return;
+                }
+                let delta = e.gesture.delta;
+                let is_click = delta.x.0.abs() <= 4.0 && delta.y.0.abs() <= 4.0;
                 if active_tool.get_untracked() == DrawingTool::Cursor {
+                    if is_click {
+                        select_at(e.location);
+                    }
                     return;
                 }
                 if gesture_placed.get_untracked() {
                     gesture_placed.set(false);
                     return;
                 }
-                let delta = e.gesture.delta;
-                if delta.x.0.abs() <= 4.0 && delta.y.0.abs() <= 4.0 {
+                if is_click {
                     gesture_placed.set(true);
                     place_drawing_at(e.location);
                 }
@@ -572,6 +744,12 @@ pub fn ChartPage() -> impl IntoElement {
             .on_responder_terminate(move |_e: &ResponderEvent| {
                 drag_start_idx.set(None);
                 gesture_active.set(false);
+                if let Some(drag) = drawing_drag.get_untracked() {
+                    drawing_drag.set(None);
+                    if drag.moved {
+                        persist_drawings();
+                    }
+                }
             })
             .on_wheel(move |e: &WheelEvent| {
                 let total = candles.with_untracked(|list| list.len());
@@ -623,7 +801,18 @@ pub fn ChartPage() -> impl IntoElement {
                     _ => {}
                 }
             })
-            .child(kline_canvas)
+            .child(kline_canvas);
+
+        view()
+            .test_id("chart-canvas-wrapper")
+            .flex()
+            .flex_1()
+            .w_full()
+            .h_full()
+            .min_h(px(160.0))
+            .relative()
+            .child(canvas_container)
+            .child(drawing_floating_toolbar(toolbar_ctx))
             .into_element()
     });
 
@@ -882,210 +1071,6 @@ fn chart_overview_panel(state: WorkspaceState) -> impl IntoElement {
         )
 }
 
-fn chart_display_panel(state: WorkspaceState) -> impl IntoElement {
-    let t = theme();
-
-    let green_up_btn = button()
-        .test_id("chart-color-green-up")
-        .size(UiSize::Sm)
-        .flex_1()
-        .variant(move || {
-            if state.chart_display.get().candle_colors == CandleColorScheme::GreenUpRedDown {
-                ButtonVariant::Default
-            } else {
-                ButtonVariant::Outline
-            }
-        })
-        .selected(move || {
-            state.chart_display.get().candle_colors == CandleColorScheme::GreenUpRedDown
-        })
-        .on_press(move |_: &LbPressEvent| {
-            state.update_chart_display(|prefs| {
-                prefs.candle_colors = CandleColorScheme::GreenUpRedDown;
-            });
-        })
-        .child(CandleColorScheme::GreenUpRedDown.label());
-
-    let red_up_btn = button()
-        .test_id("chart-color-red-up")
-        .size(UiSize::Sm)
-        .flex_1()
-        .variant(move || {
-            if state.chart_display.get().candle_colors == CandleColorScheme::RedUpGreenDown {
-                ButtonVariant::Default
-            } else {
-                ButtonVariant::Outline
-            }
-        })
-        .selected(move || {
-            state.chart_display.get().candle_colors == CandleColorScheme::RedUpGreenDown
-        })
-        .on_press(move |_: &LbPressEvent| {
-            state.update_chart_display(|prefs| {
-                prefs.candle_colors = CandleColorScheme::RedUpGreenDown;
-            });
-        })
-        .child(CandleColorScheme::RedUpGreenDown.label());
-
-    view()
-        .test_id("chart-right-display")
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(14.0))
-        .child(
-            view()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(section_heading("涨跌配色"))
-                .child(
-                    view()
-                        .flex()
-                        .flex_row()
-                        .gap(px(6.0))
-                        .child(green_up_btn)
-                        .child(red_up_btn),
-                ),
-        )
-        .child(separator().orientation(Axis::Horizontal))
-        .child(
-            view()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(section_heading("图表图层"))
-                .child(toggle_row(
-                    "网格线",
-                    "显示背景价格与时间辅助线",
-                    "chart-toggle-grid",
-                    move || state.chart_display.get().show_grid,
-                    move |checked| {
-                        state.update_chart_display(|prefs| prefs.show_grid = checked);
-                    },
-                ))
-                .child(toggle_row(
-                    "成交量副图",
-                    "在主图下方显示成交量柱状图",
-                    "chart-toggle-volume",
-                    move || state.chart_display.get().effective_sub_indicator() == SubIndicator::Volume,
-                    move |checked| {
-                        state.update_chart_display(|prefs| {
-                            let next = if checked {
-                                SubIndicator::Volume
-                            } else {
-                                SubIndicator::None
-                            };
-                            apply_sub_indicator(prefs, next);
-                        });
-                    },
-                ))
-                .child(toggle_row(
-                    "高低点标注",
-                    "标出当前视口最高价与最低价",
-                    "chart-toggle-high-low",
-                    move || state.chart_display.get().show_high_low_markers,
-                    move |checked| {
-                        state.update_chart_display(|prefs| {
-                            prefs.show_high_low_markers = checked;
-                        });
-                    },
-                ))
-                .child(toggle_row(
-                    "最新价虚线",
-                    "横跨主图的最新收盘价参考线与标签",
-                    "chart-toggle-last-price",
-                    move || state.chart_display.get().show_last_price_line,
-                    move |checked| {
-                        state.update_chart_display(|prefs| {
-                            prefs.show_last_price_line = checked;
-                        });
-                    },
-                )),
-        )
-        .child(separator().orientation(Axis::Horizontal))
-        .child(chart_indicator_settings(state))
-        .child(separator().orientation(Axis::Horizontal))
-        .child(
-            view()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(section_heading("交互提示"))
-                .child(
-                    text("指针模式下拖拽画布平移历史，滚轮按指针位置缩放；支持 ←/→ 平移、+/- 缩放、0 重置视图。选择水平线、趋势线或测距尺后点击画布放置，Esc 取消。")
-                        .text_xs()
-                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                ),
-        )
-}
-
-fn chart_indicator_settings(state: WorkspaceState) -> impl IntoElement {
-    let mut sub_buttons = view().flex().flex_row().flex_wrap().gap(px(4.0));
-    for sub in SubIndicator::ALL {
-        sub_buttons = sub_buttons.child(
-            button()
-                .test_id(&format!("chart-right-sub-{}", sub.as_str()))
-                .size(UiSize::Xs)
-                .variant(move || {
-                    if state.chart_display.get().effective_sub_indicator() == sub {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Outline
-                    }
-                })
-                .selected(move || state.chart_display.get().effective_sub_indicator() == sub)
-                .on_press(move |_: &LbPressEvent| {
-                    state.update_chart_display(|prefs| apply_sub_indicator(prefs, sub));
-                })
-                .child(sub.label()),
-        );
-    }
-
-    view()
-        .test_id("chart-right-indicators")
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(section_heading("指标与面板"))
-        .child(toggle_row(
-            "本地标的列表",
-            "在图表左侧显示已下载标的",
-            "chart-right-toggle-watchlist",
-            move || state.chart_display.get().show_watchlist,
-            move |checked| state.update_chart_display(|prefs| prefs.show_watchlist = checked),
-        ))
-        .child(toggle_row(
-            "MA 均线",
-            "MA7 / MA25 / MA99 简单移动平均",
-            "chart-right-toggle-ma",
-            move || state.chart_display.get().show_ma,
-            move |checked| state.update_chart_display(|prefs| prefs.show_ma = checked),
-        ))
-        .child(toggle_row(
-            "EMA 均线",
-            "EMA12 / EMA26 指数移动平均",
-            "chart-right-toggle-ema",
-            move || state.chart_display.get().show_ema,
-            move |checked| state.update_chart_display(|prefs| prefs.show_ema = checked),
-        ))
-        .child(toggle_row(
-            "BOLL 布林带",
-            "BOLL(20, 2) 上中下轨与带内填充",
-            "chart-right-toggle-boll",
-            move || state.chart_display.get().show_boll,
-            move |checked| state.update_chart_display(|prefs| prefs.show_boll = checked),
-        ))
-        .child(
-            view()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(text("副图指标").text_xs().font_weight(FontWeight::MEDIUM))
-                .child(sub_buttons),
-        )
-}
-
 fn section_heading(title: &'static str) -> impl IntoElement {
     let t = theme();
     text(title)
@@ -1133,48 +1118,5 @@ fn kv_row_colored(label: &'static str, value: String, value_color: Hsla) -> impl
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(value_color),
-        )
-}
-
-fn toggle_row(
-    title: &'static str,
-    subtitle: &'static str,
-    test_id: &'static str,
-    checked: impl Fn() -> bool + 'static,
-    on_toggle: impl Fn(bool) + 'static,
-) -> impl IntoElement {
-    let t = theme();
-    view()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .child(
-            view()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(px(2.0))
-                .child(
-                    text(title)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || t.color(semantic::FOREGROUND)),
-                )
-                .child(
-                    text(subtitle)
-                        .text_xs()
-                        .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
-                ),
-        )
-        .child(
-            switch()
-                .test_id(test_id)
-                .size(UiSize::Sm)
-                .checked(checked)
-                .accessibility_label(title)
-                .on_change(move |v: &bool| on_toggle(*v)),
         )
 }
