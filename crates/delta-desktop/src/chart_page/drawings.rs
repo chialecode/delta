@@ -1,7 +1,7 @@
 //! Interactive drawing tools (`Cursor`, `HorizontalLine`, `TrendLine`, `MeasureRange`),
 //! data-coordinate projection, measure statistics, and persistence bridge to `MarketDataStore`.
 
-use delta_app::market_data::{Candle, ChartDrawing, DatasetKey, Timeframe};
+use delta_app::market_data::{Candle, ChartDrawing, DatasetKey, DrawingStyle, Timeframe};
 use nsh_core::geometry::{Point, Points};
 
 use crate::chart_page::viewport::{y_to_price, ChartLayout, ChartViewport};
@@ -108,6 +108,7 @@ pub fn handle_drawing_click(
                 id: new_drawing_id("hline"),
                 price: anchor.price,
                 label: None,
+                style: DrawingStyle::default(),
             })
         }
         DrawingTool::TrendLine => match pending {
@@ -118,6 +119,7 @@ pub fn handle_drawing_click(
                 start_price: start.price,
                 end_time_ms: anchor.time_ms,
                 end_price: anchor.price,
+                style: DrawingStyle::default(),
             }),
         },
         DrawingTool::MeasureRange => match pending {
@@ -128,6 +130,7 @@ pub fn handle_drawing_click(
                 start_price: start.price,
                 end_time_ms: anchor.time_ms,
                 end_price: anchor.price,
+                style: DrawingStyle::default(),
             }),
         },
     }

@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ pub const DATASET_CANDLES_FILE: &str = "candles.csv";
 pub const DATASET_META_FILE: &str = "meta.json";
 pub const DATASET_SCHEMA_VERSION: u32 = 1;
 pub const DATASET_DRAWINGS_FILE: &str = "drawings.json";
+pub const SYMBOL_SYNCED_DRAWINGS_FILE: &str = "synced_drawings.json";
 pub const DRAWINGS_SCHEMA_VERSION: u32 = 1;
 
 const CSV_HEADER: &str = "open_time_ms,open,high,low,close,volume,quote_volume";
@@ -62,13 +63,34 @@ impl MarketDataStore {
         self.data_dir.join(MARKET_DATA_DIR_NAME)
     }
 
-    pub fn dataset_dir(&self, key: &DatasetKey) -> Result<PathBuf, MarketDataError> {
-        let symbol = normalize_and_validate_symbol(&key.symbol)?;
+    pub fn symbol_dir(
+        &self,
+        exchange: ExchangeId,
+        market_type: MarketType,
+        symbol: &str,
+    ) -> Result<PathBuf, MarketDataError> {
+        let symbol = normalize_and_validate_symbol(symbol)?;
         Ok(self
             .market_data_root()
-            .join(key.exchange.as_str())
-            .join(key.market_type.as_str())
-            .join(symbol)
+            .join(exchange.as_str())
+            .join(market_type.as_str())
+            .join(symbol))
+    }
+
+    pub fn symbol_synced_drawings_path(
+        &self,
+        exchange: ExchangeId,
+        market_type: MarketType,
+        symbol: &str,
+    ) -> Result<PathBuf, MarketDataError> {
+        Ok(self
+            .symbol_dir(exchange, market_type, symbol)?
+            .join(SYMBOL_SYNCED_DRAWINGS_FILE))
+    }
+
+    pub fn dataset_dir(&self, key: &DatasetKey) -> Result<PathBuf, MarketDataError> {
+        Ok(self
+            .symbol_dir(key.exchange, key.market_type, &key.symbol)?
             .join(key.timeframe.as_str()))
     }
 
@@ -267,23 +289,7 @@ impl MarketDataStore {
         let dir = self.dataset_dir(key)?;
         ensure_no_link_chain(&self.data_dir, &dir)?;
         let path = dir.join(DATASET_DRAWINGS_FILE);
-        ensure_not_link(&path)?;
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        let raw = fs::read(&path).map_err(|e| MarketDataError::Io(e.to_string()))?;
-        let stored: StoredDrawings = serde_json::from_slice(&raw)
-            .map_err(|e| MarketDataError::Parse(format!("corrupt drawings file: {e}")))?;
-        if stored.schema_version != DRAWINGS_SCHEMA_VERSION {
-            return Err(MarketDataError::Parse(format!(
-                "unsupported drawings schema version {}",
-                stored.schema_version
-            )));
-        }
-        for drawing in &stored.drawings {
-            drawing.validate()?;
-        }
-        Ok(stored.drawings)
+        read_drawings_file(&path)
     }
 
     /// Persist chart drawings for `key` atomically under `<dataset_dir>/drawings.json`.
@@ -299,25 +305,127 @@ impl MarketDataStore {
         for drawing in drawings {
             drawing.validate()?;
         }
+        let path = dir.join(DATASET_DRAWINGS_FILE);
+        self.write_or_remove_drawings_file(&dir, &path, "drawings", drawings)
+    }
+
+    /// Load symbol-level cross-timeframe synced drawings from
+    /// `<data_dir>/market_data/<exchange>/<market_type>/<symbol>/synced_drawings.json`.
+    /// Returns an empty `Vec` if no synced drawings file exists yet.
+    pub fn load_symbol_synced_drawings(
+        &self,
+        exchange: ExchangeId,
+        market_type: MarketType,
+        symbol: &str,
+    ) -> Result<Vec<ChartDrawing>, MarketDataError> {
+        let dir = self.symbol_dir(exchange, market_type, symbol)?;
+        ensure_no_link_chain(&self.data_dir, &dir)?;
+        let path = self.symbol_synced_drawings_path(exchange, market_type, symbol)?;
+        read_drawings_file(&path)
+    }
+
+    /// Persist symbol-level cross-timeframe synced drawings atomically under
+    /// `<data_dir>/market_data/<exchange>/<market_type>/<symbol>/synced_drawings.json`.
+    /// Validates every drawing, enforces channel data isolation, rejects symlinks/reparse points,
+    /// and removes the file cleanly when `drawings` is empty.
+    pub fn save_symbol_synced_drawings(
+        &self,
+        exchange: ExchangeId,
+        market_type: MarketType,
+        symbol: &str,
+        drawings: &[ChartDrawing],
+    ) -> Result<(), MarketDataError> {
+        let dir = self.symbol_dir(exchange, market_type, symbol)?;
+        let path = self.symbol_synced_drawings_path(exchange, market_type, symbol)?;
+        self.ensure_write_allowed()?;
+        for drawing in drawings {
+            drawing.validate()?;
+        }
+        self.write_or_remove_drawings_file(&dir, &path, "synced_drawings", drawings)
+    }
+
+    /// Load all effective drawings for `key`: timeframe-local `drawings.json` merged with
+    /// symbol-level `synced_drawings.json` (marking synced drawings `sync_all_timeframes = true`
+    /// and deduplicating by `id`, with synced entries taking precedence over stale local copies).
+    pub fn load_effective_drawings(
+        &self,
+        key: &DatasetKey,
+    ) -> Result<Vec<ChartDrawing>, MarketDataError> {
+        let local = self.load_drawings(key)?;
+        let synced_raw =
+            self.load_symbol_synced_drawings(key.exchange, key.market_type, &key.symbol)?;
+
+        let mut synced = Vec::with_capacity(synced_raw.len());
+        let mut synced_ids = HashSet::with_capacity(synced_raw.len());
+        for mut drawing in synced_raw {
+            drawing.style_mut().sync_all_timeframes = true;
+            if synced_ids.insert(drawing.id().to_string()) {
+                synced.push(drawing);
+            }
+        }
+
+        let mut out = Vec::with_capacity(local.len() + synced.len());
+        let mut seen = synced_ids;
+        for mut drawing in local {
+            if seen.insert(drawing.id().to_string()) {
+                drawing.style_mut().sync_all_timeframes = false;
+                out.push(drawing);
+            }
+        }
+        out.extend(synced);
+        Ok(out)
+    }
+
+    /// Split `drawings` by `d.is_synced()` and persist timeframe-local drawings to
+    /// `<dataset_dir>/drawings.json` and cross-timeframe synced drawings to
+    /// `<symbol_dir>/synced_drawings.json` atomically.
+    pub fn save_effective_drawings(
+        &self,
+        key: &DatasetKey,
+        drawings: &[ChartDrawing],
+    ) -> Result<(), MarketDataError> {
+        let _ = self.dataset_dir(key)?;
+        self.ensure_write_allowed()?;
+        for drawing in drawings {
+            drawing.validate()?;
+        }
+        let mut local = Vec::new();
+        let mut synced = Vec::new();
+        for drawing in drawings {
+            if drawing.is_synced() {
+                synced.push(drawing.clone());
+            } else {
+                local.push(drawing.clone());
+            }
+        }
+        self.save_drawings(key, &local)?;
+        self.save_symbol_synced_drawings(key.exchange, key.market_type, &key.symbol, &synced)
+    }
+
+    fn write_or_remove_drawings_file(
+        &self,
+        dir: &Path,
+        path: &Path,
+        stem: &str,
+        drawings: &[ChartDrawing],
+    ) -> Result<(), MarketDataError> {
         if drawings.is_empty() {
-            ensure_no_link_chain(&self.data_dir, &dir)?;
-            let path = dir.join(DATASET_DRAWINGS_FILE);
-            ensure_not_link(&path)?;
+            ensure_no_link_chain(&self.data_dir, dir)?;
+            ensure_not_link(path)?;
             if path.exists() {
-                fs::remove_file(&path).map_err(|e| MarketDataError::Io(e.to_string()))?;
+                fs::remove_file(path).map_err(|e| MarketDataError::Io(e.to_string()))?;
             }
             return Ok(());
         }
-        ensure_dir_chain_no_links(&self.data_dir, &dir)?;
-        let path = dir.join(DATASET_DRAWINGS_FILE);
-        ensure_not_link(&path)?;
+        ensure_dir_chain_no_links(&self.data_dir, dir)?;
+        ensure_not_link(path)?;
         let stored = StoredDrawings {
             schema_version: DRAWINGS_SCHEMA_VERSION,
             drawings: drawings.to_vec(),
         };
         let bytes = serde_json::to_vec_pretty(&stored)
             .map_err(|e| MarketDataError::Parse(e.to_string()))?;
-        write_file_atomic(&path, "drawings", |file| file.write_all(&bytes))
+        write_file_atomic(path, stem, |file| file.write_all(&bytes))
     }
 
     /// Delete the local dataset for `key` (`candles.csv`, `meta.json`, and `drawings.json`),
@@ -466,6 +574,26 @@ where
         return Err(MarketDataError::Io(err.to_string()));
     }
     Ok(())
+}
+
+fn read_drawings_file(path: &Path) -> Result<Vec<ChartDrawing>, MarketDataError> {
+    ensure_not_link(path)?;
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read(path).map_err(|e| MarketDataError::Io(e.to_string()))?;
+    let stored: StoredDrawings = serde_json::from_slice(&raw)
+        .map_err(|e| MarketDataError::Parse(format!("corrupt drawings file: {e}")))?;
+    if stored.schema_version != DRAWINGS_SCHEMA_VERSION {
+        return Err(MarketDataError::Parse(format!(
+            "unsupported drawings schema version {}",
+            stored.schema_version
+        )));
+    }
+    for drawing in &stored.drawings {
+        drawing.validate()?;
+    }
+    Ok(stored.drawings)
 }
 
 fn read_meta_file(path: &Path) -> Result<DatasetSummary, MarketDataError> {

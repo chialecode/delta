@@ -10,11 +10,13 @@ pub use service::{DownloadHandle, MarketDataService};
 pub use store::{
     MarketDataStore, DATASET_CANDLES_FILE, DATASET_DRAWINGS_FILE, DATASET_META_FILE,
     DATASET_SCHEMA_VERSION, DRAWINGS_SCHEMA_VERSION, MARKET_DATA_DIR_NAME,
+    SYMBOL_SYNCED_DRAWINGS_FILE,
 };
 pub use types::{
     normalize_and_validate_symbol, validate_time_range, Candle, ChartDrawing, DatasetKey,
-    DatasetSummary, DateRangePreset, DownloadProgress, DownloadState, ExchangeId, InstrumentInfo,
-    KlineQuery, MarketDataError, MarketType, Timeframe,
+    DatasetSummary, DateRangePreset, DownloadProgress, DownloadState, DrawingLineStyle,
+    DrawingStyle, ExchangeId, InstrumentInfo, KlineQuery, MarketDataError, MarketType, Timeframe,
+    DEFAULT_DRAWING_COLOR, DEFAULT_DRAWING_LINE_WIDTH,
 };
 
 #[cfg(test)]
@@ -878,6 +880,7 @@ mod tests {
                 id: "hl-1".into(),
                 price: 95_000.5,
                 label: Some("阻力位".into()),
+                style: DrawingStyle::default(),
             },
             ChartDrawing::TrendLine {
                 id: "tl-1".into(),
@@ -885,6 +888,7 @@ mod tests {
                 start_price: 93_000.0,
                 end_time_ms: t1,
                 end_price: 96_500.0,
+                style: DrawingStyle::default(),
             },
             ChartDrawing::MeasureRange {
                 id: "mr-1".into(),
@@ -892,6 +896,7 @@ mod tests {
                 start_price: 92_000.0,
                 end_time_ms: t1,
                 end_price: 95_000.0,
+                style: DrawingStyle::default(),
             },
         ];
         assert_eq!(drawings[0].id(), "hl-1");
@@ -902,22 +907,26 @@ mod tests {
         let loaded = store.load_drawings(&key).unwrap();
         assert_eq!(loaded, drawings);
 
-        // Validation rejects empty id, non-positive price, NaN price, and non-positive timestamp.
+        // Validation rejects empty id, non-positive price, NaN price, non-positive timestamp,
+        // and invalid drawing styles.
         let invalid_cases = [
             ChartDrawing::HorizontalLine {
                 id: "  ".into(),
                 price: 100.0,
                 label: None,
+                style: DrawingStyle::default(),
             },
             ChartDrawing::HorizontalLine {
                 id: "bad-zero".into(),
                 price: 0.0,
                 label: None,
+                style: DrawingStyle::default(),
             },
             ChartDrawing::HorizontalLine {
                 id: "bad-nan".into(),
                 price: f64::NAN,
                 label: None,
+                style: DrawingStyle::default(),
             },
             ChartDrawing::TrendLine {
                 id: "bad-ts".into(),
@@ -925,6 +934,7 @@ mod tests {
                 start_price: 100.0,
                 end_time_ms: t1,
                 end_price: 105.0,
+                style: DrawingStyle::default(),
             },
             ChartDrawing::MeasureRange {
                 id: "bad-neg".into(),
@@ -932,6 +942,25 @@ mod tests {
                 start_price: 100.0,
                 end_time_ms: t1,
                 end_price: -5.0,
+                style: DrawingStyle::default(),
+            },
+            ChartDrawing::HorizontalLine {
+                id: "bad-color".into(),
+                price: 100.0,
+                label: None,
+                style: DrawingStyle {
+                    color: "not-a-color".into(),
+                    ..DrawingStyle::default()
+                },
+            },
+            ChartDrawing::HorizontalLine {
+                id: "bad-width".into(),
+                price: 100.0,
+                label: None,
+                style: DrawingStyle {
+                    line_width: 9.0,
+                    ..DrawingStyle::default()
+                },
             },
         ];
         for bad in invalid_cases {
@@ -969,6 +998,230 @@ mod tests {
         store.save_drawings(&key, &[]).unwrap();
         assert!(!leaf.join(DATASET_DRAWINGS_FILE).exists());
         assert!(store.load_drawings(&key).unwrap().is_empty());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_drawings_json_without_style_deserializes_with_defaults() {
+        let dir = temp_data_dir("legacy_drawings");
+        let store = MarketDataStore::new(&dir);
+        let key = DatasetKey::new(
+            ExchangeId::Okx,
+            MarketType::Spot,
+            "BTC-USDT",
+            Timeframe::M15,
+        )
+        .unwrap();
+        let leaf = store.dataset_dir(&key).unwrap();
+        fs::create_dir_all(&leaf).unwrap();
+
+        let t0 = 1_735_689_600_000i64;
+        let t1 = t0 + Timeframe::M15.millis() * 4;
+        let legacy_json = format!(
+            r#"{{
+                "schema_version": {DRAWINGS_SCHEMA_VERSION},
+                "drawings": [
+                    {{"kind": "horizontal_line", "id": "legacy-hl", "price": 95000.0, "label": "支撑"}},
+                    {{"kind": "trend_line", "id": "legacy-tl", "start_time_ms": {t0}, "start_price": 94000.0, "end_time_ms": {t1}, "end_price": 96000.0}},
+                    {{"kind": "measure_range", "id": "legacy-mr", "start_time_ms": {t0}, "start_price": 93000.0, "end_time_ms": {t1}, "end_price": 95500.0}}
+                ]
+            }}"#
+        );
+        fs::write(leaf.join(DATASET_DRAWINGS_FILE), legacy_json).unwrap();
+
+        let loaded = store.load_drawings(&key).unwrap();
+        assert_eq!(loaded.len(), 3);
+        for d in &loaded {
+            assert_eq!(d.style(), &DrawingStyle::default());
+            assert_eq!(d.style().color, DEFAULT_DRAWING_COLOR);
+            assert_eq!(d.style().line_width, DEFAULT_DRAWING_LINE_WIDTH);
+            assert_eq!(d.style().line_style, DrawingLineStyle::Solid);
+            assert!(!d.is_locked());
+            assert!(!d.is_synced());
+        }
+
+        let effective = store.load_effective_drawings(&key).unwrap();
+        assert_eq!(effective, loaded);
+
+        // Verify DrawingLineStyle metadata and DrawingStyle validation bounds.
+        assert_eq!(DrawingLineStyle::ALL.len(), 3);
+        assert_eq!(DrawingLineStyle::Solid.as_str(), "solid");
+        assert_eq!(DrawingLineStyle::Dashed.as_str(), "dashed");
+        assert_eq!(DrawingLineStyle::Dotted.as_str(), "dotted");
+        assert_eq!(DrawingLineStyle::Solid.label(), "实线");
+        assert_eq!(DrawingLineStyle::Dashed.label(), "虚线");
+        assert_eq!(DrawingLineStyle::Dotted.label(), "点线");
+
+        let short_hex = DrawingStyle {
+            color: "#f0a".into(),
+            line_width: 0.5,
+            line_style: DrawingLineStyle::Dotted,
+            locked: true,
+            sync_all_timeframes: true,
+        };
+        assert!(short_hex.validate().is_ok());
+
+        for bad_style in [
+            DrawingStyle {
+                color: "3B82F6".into(),
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                color: "#12345".into(),
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                color: "#GGGGGG".into(),
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                line_width: 0.4,
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                line_width: 8.1,
+                ..DrawingStyle::default()
+            },
+            DrawingStyle {
+                line_width: f32::NAN,
+                ..DrawingStyle::default()
+            },
+        ] {
+            assert!(bad_style.validate().is_err());
+        }
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cross_timeframe_synced_drawings_visibility_toggle_delete_and_isolation() {
+        let dir = temp_data_dir("synced_drawings");
+        let store = MarketDataStore::new(&dir);
+        let btc_15m = DatasetKey::new(
+            ExchangeId::Okx,
+            MarketType::Spot,
+            "BTC-USDT",
+            Timeframe::M15,
+        )
+        .unwrap();
+        let btc_1h =
+            DatasetKey::new(ExchangeId::Okx, MarketType::Spot, "BTC-USDT", Timeframe::H1).unwrap();
+        let btc_4h =
+            DatasetKey::new(ExchangeId::Okx, MarketType::Spot, "BTC-USDT", Timeframe::H4).unwrap();
+        let eth_1h =
+            DatasetKey::new(ExchangeId::Okx, MarketType::Spot, "ETH-USDT", Timeframe::H1).unwrap();
+        let btc_swap_1h =
+            DatasetKey::new(ExchangeId::Okx, MarketType::Swap, "BTC-USDT", Timeframe::H1).unwrap();
+
+        let t0 = 1_735_689_600_000i64;
+        let t1 = t0 + Timeframe::H1.millis() * 3;
+
+        let local_15m = ChartDrawing::HorizontalLine {
+            id: "local-15m".into(),
+            price: 94_000.0,
+            label: Some("15m only".into()),
+            style: DrawingStyle::default(),
+        };
+        let synced_trend = ChartDrawing::TrendLine {
+            id: "sync-tl-1".into(),
+            start_time_ms: t0,
+            start_price: 93_500.0,
+            end_time_ms: t1,
+            end_price: 96_800.0,
+            style: DrawingStyle {
+                color: "#EF4444".into(),
+                line_width: 2.5,
+                line_style: DrawingLineStyle::Dashed,
+                locked: true,
+                sync_all_timeframes: true,
+            },
+        };
+
+        store
+            .save_effective_drawings(&btc_15m, &[local_15m.clone(), synced_trend.clone()])
+            .unwrap();
+
+        let synced_path = store
+            .symbol_synced_drawings_path(ExchangeId::Okx, MarketType::Spot, "btc-usdt")
+            .unwrap();
+        assert!(synced_path.exists());
+        assert!(synced_path.ends_with(SYMBOL_SYNCED_DRAWINGS_FILE));
+
+        // 15m sees both local and synced; 1h & 4h see only the synced drawing.
+        let eff_15m = store.load_effective_drawings(&btc_15m).unwrap();
+        assert_eq!(eff_15m, vec![local_15m.clone(), synced_trend.clone()]);
+
+        let eff_1h = store.load_effective_drawings(&btc_1h).unwrap();
+        assert_eq!(eff_1h, vec![synced_trend.clone()]);
+        assert!(eff_1h[0].is_synced());
+        assert!(eff_1h[0].is_locked());
+
+        let eff_4h = store.load_effective_drawings(&btc_4h).unwrap();
+        assert_eq!(eff_4h, vec![synced_trend.clone()]);
+
+        // Different symbol or market type does NOT see BTC-USDT Spot synced drawings.
+        assert!(store.load_effective_drawings(&eth_1h).unwrap().is_empty());
+        assert!(store
+            .load_effective_drawings(&btc_swap_1h)
+            .unwrap()
+            .is_empty());
+
+        // Stale duplicate id in local drawings.json is deduplicated in favor of synced entry.
+        let stale_dup = ChartDrawing::HorizontalLine {
+            id: "sync-tl-1".into(),
+            price: 90_000.0,
+            label: None,
+            style: DrawingStyle::default(),
+        };
+        store.save_drawings(&btc_1h, &[stale_dup]).unwrap();
+        let deduped_1h = store.load_effective_drawings(&btc_1h).unwrap();
+        assert_eq!(deduped_1h, vec![synced_trend.clone()]);
+        store.save_drawings(&btc_1h, &[]).unwrap();
+
+        // Toggling sync_all_timeframes = false on 15m removes the drawing from 1h & 4h
+        // while keeping it locally on 15m.
+        let mut unsynced = synced_trend.clone();
+        unsynced.style_mut().sync_all_timeframes = false;
+        store
+            .save_effective_drawings(&btc_15m, &[local_15m.clone(), unsynced.clone()])
+            .unwrap();
+        assert!(!synced_path.exists());
+        assert_eq!(
+            store.load_effective_drawings(&btc_15m).unwrap(),
+            vec![local_15m.clone(), unsynced]
+        );
+        assert!(store.load_effective_drawings(&btc_1h).unwrap().is_empty());
+        assert!(store.load_effective_drawings(&btc_4h).unwrap().is_empty());
+
+        // Re-sync on 15m, then delete from 1h -> removed from 15m & 4h too (15m local stays).
+        store
+            .save_effective_drawings(&btc_15m, &[local_15m.clone(), synced_trend.clone()])
+            .unwrap();
+        assert_eq!(store.load_effective_drawings(&btc_4h).unwrap().len(), 1);
+        store.save_effective_drawings(&btc_1h, &[]).unwrap();
+        assert!(!synced_path.exists());
+        assert_eq!(
+            store.load_effective_drawings(&btc_15m).unwrap(),
+            vec![local_15m]
+        );
+        assert!(store.load_effective_drawings(&btc_1h).unwrap().is_empty());
+        assert!(store.load_effective_drawings(&btc_4h).unwrap().is_empty());
+
+        // Security guards: invalid symbols and channel isolation (D-26).
+        assert!(store
+            .symbol_synced_drawings_path(ExchangeId::Okx, MarketType::Spot, "../BTC-USDT")
+            .is_err());
+        assert!(store
+            .symbol_synced_drawings_path(ExchangeId::Okx, MarketType::Spot, "CON")
+            .is_err());
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let release_store = MarketDataStore::new(PathBuf::from(local).join("delta"));
+            let err = release_store
+                .save_effective_drawings(&btc_15m, &[synced_trend])
+                .unwrap_err();
+            assert!(matches!(err, MarketDataError::ChannelIsolation(_)));
+        }
 
         fs::remove_dir_all(&dir).unwrap();
     }

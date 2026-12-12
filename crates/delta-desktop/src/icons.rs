@@ -50,6 +50,22 @@ pub const ICON_PANEL_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" vie
 
 pub const ICON_INDICATOR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>"#;
 
+pub const ICON_GRIP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>"#;
+
+pub const ICON_LOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>"#;
+
+pub const ICON_UNLOCK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>"#;
+
+pub const ICON_SYNC_TF: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>"#;
+
+pub const ICON_ROTATE_CCW: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>"#;
+
+pub const ICON_PLUS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
+
+pub const ICON_CHEVRON_LEFT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"#;
+
+pub const ICON_CHEVRON_DOWN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
+
 /// Render an inline SVG icon sized to `size_px x size_px`.
 pub fn svg_icon(markup: &'static str, size_px: f32) -> impl IntoElement {
     svg(ImageSrc::svg_markup(markup))
@@ -150,6 +166,38 @@ pub fn icon_indicator(size_px: f32) -> impl IntoElement {
     svg_icon(ICON_INDICATOR, size_px)
 }
 
+pub fn icon_grip(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_GRIP, size_px)
+}
+
+pub fn icon_lock(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_LOCK, size_px)
+}
+
+pub fn icon_unlock(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_UNLOCK, size_px)
+}
+
+pub fn icon_sync_tf(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_SYNC_TF, size_px)
+}
+
+pub fn icon_rotate_ccw(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_ROTATE_CCW, size_px)
+}
+
+pub fn icon_plus(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_PLUS, size_px)
+}
+
+pub fn icon_chevron_left(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_CHEVRON_LEFT, size_px)
+}
+
+pub fn icon_chevron_down(size_px: f32) -> impl IntoElement {
+    svg_icon(ICON_CHEVRON_DOWN, size_px)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +235,14 @@ mod tests {
             .child(icon_undo(18.0))
             .child(icon_panel_left(18.0))
             .child(icon_indicator(18.0))
+            .child(icon_grip(18.0))
+            .child(icon_lock(18.0))
+            .child(icon_unlock(18.0))
+            .child(icon_sync_tf(18.0))
+            .child(icon_rotate_ccw(18.0))
+            .child(icon_plus(18.0))
+            .child(icon_chevron_left(18.0))
+            .child(icon_chevron_down(18.0))
     }
 
     #[test]

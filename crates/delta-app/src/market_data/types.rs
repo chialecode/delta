@@ -552,7 +552,101 @@ pub struct DatasetSummary {
     pub change_pct: Option<f64>,
 }
 
-/// User-drawn technical annotations persisted per dataset in `<dataset_dir>/drawings.json`.
+pub const DEFAULT_DRAWING_COLOR: &str = "#3B82F6";
+pub const DEFAULT_DRAWING_LINE_WIDTH: f32 = 1.5;
+
+fn default_drawing_color() -> String {
+    DEFAULT_DRAWING_COLOR.to_string()
+}
+
+fn default_drawing_line_width() -> f32 {
+    DEFAULT_DRAWING_LINE_WIDTH
+}
+
+fn is_valid_hex_color(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix('#') else {
+        return false;
+    };
+    (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Stroke dash pattern for persisted chart drawings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingLineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl DrawingLineStyle {
+    pub const ALL: [DrawingLineStyle; 3] = [Self::Solid, Self::Dashed, Self::Dotted];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Dashed => "dashed",
+            Self::Dotted => "dotted",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "实线",
+            Self::Dashed => "虚线",
+            Self::Dotted => "点线",
+        }
+    }
+}
+
+/// Visual appearance, lock state, and cross-timeframe sync settings for a [`ChartDrawing`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrawingStyle {
+    #[serde(default = "default_drawing_color")]
+    pub color: String,
+    #[serde(default = "default_drawing_line_width")]
+    pub line_width: f32,
+    #[serde(default)]
+    pub line_style: DrawingLineStyle,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub sync_all_timeframes: bool,
+}
+
+impl Default for DrawingStyle {
+    fn default() -> Self {
+        Self {
+            color: default_drawing_color(),
+            line_width: default_drawing_line_width(),
+            line_style: DrawingLineStyle::default(),
+            locked: false,
+            sync_all_timeframes: false,
+        }
+    }
+}
+
+impl DrawingStyle {
+    pub fn validate(&self) -> Result<(), MarketDataError> {
+        if !is_valid_hex_color(&self.color) {
+            return Err(MarketDataError::InvalidInput(format!(
+                "drawing color must be #RGB or #RRGGBB hex: '{}'",
+                self.color
+            )));
+        }
+        if !self.line_width.is_finite() || !(0.5..=8.0).contains(&self.line_width) {
+            return Err(MarketDataError::InvalidInput(format!(
+                "drawing line_width must be finite and within 0.5..=8.0: {}",
+                self.line_width
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// User-drawn technical annotations persisted per dataset in `<dataset_dir>/drawings.json`
+/// or shared across all timeframes of a symbol in `<symbol_dir>/synced_drawings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChartDrawing {
@@ -561,6 +655,8 @@ pub enum ChartDrawing {
         price: f64,
         #[serde(default)]
         label: Option<String>,
+        #[serde(default)]
+        style: DrawingStyle,
     },
     TrendLine {
         id: String,
@@ -568,6 +664,8 @@ pub enum ChartDrawing {
         start_price: f64,
         end_time_ms: i64,
         end_price: f64,
+        #[serde(default)]
+        style: DrawingStyle,
     },
     MeasureRange {
         id: String,
@@ -575,6 +673,8 @@ pub enum ChartDrawing {
         start_price: f64,
         end_time_ms: i64,
         end_price: f64,
+        #[serde(default)]
+        style: DrawingStyle,
     },
 }
 
@@ -587,12 +687,37 @@ impl ChartDrawing {
         }
     }
 
+    pub fn style(&self) -> &DrawingStyle {
+        match self {
+            Self::HorizontalLine { style, .. }
+            | Self::TrendLine { style, .. }
+            | Self::MeasureRange { style, .. } => style,
+        }
+    }
+
+    pub fn style_mut(&mut self) -> &mut DrawingStyle {
+        match self {
+            Self::HorizontalLine { style, .. }
+            | Self::TrendLine { style, .. }
+            | Self::MeasureRange { style, .. } => style,
+        }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.style().locked
+    }
+
+    pub fn is_synced(&self) -> bool {
+        self.style().sync_all_timeframes
+    }
+
     pub fn validate(&self) -> Result<(), MarketDataError> {
         if self.id().trim().is_empty() {
             return Err(MarketDataError::InvalidInput(
                 "drawing id must not be empty".into(),
             ));
         }
+        self.style().validate()?;
         match self {
             Self::HorizontalLine { price, .. } => {
                 if !price.is_finite() || *price <= 0.0 {

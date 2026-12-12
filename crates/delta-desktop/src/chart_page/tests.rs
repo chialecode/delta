@@ -13,7 +13,8 @@ use std::time::Duration;
 use chrono::Utc;
 use delta_app::count_visible_windows_for_current_process;
 use delta_app::market_data::{
-    Candle, ChartDrawing, DatasetKey, ExchangeId, MarketDataStore, MarketType, Timeframe,
+    Candle, ChartDrawing, DatasetKey, DrawingStyle, ExchangeId, MarketDataStore, MarketType,
+    Timeframe,
 };
 use nsh_core::platform::{ColorScheme, Os};
 use nsh_core::prelude::*;
@@ -1126,6 +1127,7 @@ fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
             id: "hline-1".to_string(),
             price: candles[120].close,
             label: None,
+            style: DrawingStyle::default(),
         },
         ChartDrawing::TrendLine {
             id: "trend-1".to_string(),
@@ -1133,6 +1135,7 @@ fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
             start_price: candles[90].low,
             end_time_ms: candles[130].open_time_ms,
             end_price: candles[130].high,
+            style: DrawingStyle::default(),
         },
         ChartDrawing::MeasureRange {
             id: "measure-1".to_string(),
@@ -1140,6 +1143,7 @@ fn renderer_draws_indicators_subpanes_drawings_and_preview_in_light_and_dark() {
             start_price: candles[100].open,
             end_time_ms: candles[125].open_time_ms,
             end_price: candles[125].close,
+            style: DrawingStyle::default(),
         },
     ];
     let preview = DrawingPreview {

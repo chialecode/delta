@@ -213,8 +213,377 @@ impl SubIndicator {
     }
 }
 
+/// Vibrant 10-color swatch palette shared by customizable indicator & drawing pickers.
+pub const INDICATOR_COLOR_PALETTE: [&str; 10] = [
+    "#F59E0B", "#0EA5E9", "#D946EF", "#3B82F6", "#10B981", "#EF4444", "#06B6D4", "#EAB308",
+    "#8B5CF6", "#64748B",
+];
+
+/// Discrete stroke width options in tenths of a logical pixel (`10 = 1px`, `15 = 1.5px`,
+/// `20 = 2px`, `30 = 3px`).
+pub const INDICATOR_WIDTH_CHOICES_TENTHS: [u8; 4] = [10, 15, 20, 30];
+pub const DEFAULT_INDICATOR_WIDTH_TENTHS: u8 = 10;
+
+fn default_indicator_color() -> String {
+    "#3B82F6".to_string()
+}
+
+fn default_indicator_width_tenths() -> u8 {
+    DEFAULT_INDICATOR_WIDTH_TENTHS
+}
+
+/// Normalize a user-supplied `#RGB`, `RGB`, `#RRGGBB`, or `RRGGBB` hex color string into
+/// canonical uppercase `#RRGGBB`. Returns `None` for invalid inputs.
+pub fn normalize_hex_color(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        3 => {
+            let bytes = hex.as_bytes();
+            let mut out = String::with_capacity(7);
+            out.push('#');
+            for &b in bytes {
+                let c = (b as char).to_ascii_uppercase();
+                out.push(c);
+                out.push(c);
+            }
+            Some(out)
+        }
+        6 => Some(format!("#{}", hex.to_ascii_uppercase())),
+        _ => None,
+    }
+}
+
+/// Parse a `#RGB`/`#RRGGBB` (with or without leading `#`) color into `(r, g, b)` channels.
+pub fn parse_hex_color_rgb(input: &str) -> Option<(u8, u8, u8)> {
+    let norm = normalize_hex_color(input)?;
+    let hex = &norm[1..];
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+/// Styling for a single indicator series (visibility, hex color, and stroke width in tenths of px).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndicatorLineStyle {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_indicator_color")]
+    pub color: String,
+    #[serde(default = "default_indicator_width_tenths")]
+    pub width_tenths: u8,
+}
+
+impl Default for IndicatorLineStyle {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            color: default_indicator_color(),
+            width_tenths: DEFAULT_INDICATOR_WIDTH_TENTHS,
+        }
+    }
+}
+
+impl IndicatorLineStyle {
+    pub fn new(color: impl Into<String>, width_tenths: u8) -> Self {
+        let raw = color.into();
+        let color = normalize_hex_color(&raw).unwrap_or(raw);
+        Self {
+            enabled: true,
+            color,
+            width_tenths: width_tenths.clamp(5, 80),
+        }
+    }
+
+    pub fn width_px(&self) -> f32 {
+        f32::from(self.width_tenths.clamp(5, 80)) / 10.0
+    }
+
+    pub fn normalized_color(&self, fallback: &str) -> String {
+        normalize_hex_color(&self.color).unwrap_or_else(|| fallback.to_string())
+    }
+}
+
+/// Configuration for one MA or EMA line series.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaLineConfig {
+    pub period: usize,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_indicator_color")]
+    pub color: String,
+    #[serde(default = "default_indicator_width_tenths")]
+    pub width_tenths: u8,
+}
+
+impl MaLineConfig {
+    pub const MIN_PERIOD: usize = 1;
+    pub const MAX_PERIOD: usize = 2000;
+
+    pub fn new(period: usize, color: impl Into<String>, width_tenths: u8) -> Self {
+        let raw = color.into();
+        let color = normalize_hex_color(&raw).unwrap_or(raw);
+        Self {
+            period: period.clamp(Self::MIN_PERIOD, Self::MAX_PERIOD),
+            enabled: true,
+            color,
+            width_tenths: width_tenths.clamp(5, 80),
+        }
+    }
+
+    pub fn clamped_period(&self) -> usize {
+        self.period.clamp(Self::MIN_PERIOD, Self::MAX_PERIOD)
+    }
+
+    pub fn width_px(&self) -> f32 {
+        f32::from(self.width_tenths.clamp(5, 80)) / 10.0
+    }
+
+    pub fn normalized_color(&self, fallback: &str) -> String {
+        normalize_hex_color(&self.color).unwrap_or_else(|| fallback.to_string())
+    }
+}
+
+fn default_ma_lines() -> Vec<MaLineConfig> {
+    vec![
+        MaLineConfig::new(7, "#F59E0B", DEFAULT_INDICATOR_WIDTH_TENTHS),
+        MaLineConfig::new(25, "#0EA5E9", DEFAULT_INDICATOR_WIDTH_TENTHS),
+        MaLineConfig::new(99, "#D946EF", DEFAULT_INDICATOR_WIDTH_TENTHS),
+    ]
+}
+
+fn default_ema_lines() -> Vec<MaLineConfig> {
+    vec![
+        MaLineConfig::new(12, "#10B981", DEFAULT_INDICATOR_WIDTH_TENTHS),
+        MaLineConfig::new(26, "#EF4444", DEFAULT_INDICATOR_WIDTH_TENTHS),
+    ]
+}
+
+/// Simple Moving Average (`MA`) indicator configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaConfig {
+    #[serde(default = "default_ma_lines")]
+    pub lines: Vec<MaLineConfig>,
+}
+
+impl Default for MaConfig {
+    fn default() -> Self {
+        Self {
+            lines: default_ma_lines(),
+        }
+    }
+}
+
+/// Exponential Moving Average (`EMA`) indicator configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmaConfig {
+    #[serde(default = "default_ema_lines")]
+    pub lines: Vec<MaLineConfig>,
+}
+
+impl Default for EmaConfig {
+    fn default() -> Self {
+        Self {
+            lines: default_ema_lines(),
+        }
+    }
+}
+
+fn default_boll_period() -> usize {
+    20
+}
+
+fn default_boll_std_dev_tenths() -> u16 {
+    20
+}
+
+fn default_boll_upper_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#8B5CF6", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+fn default_boll_middle_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#F59E0B", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+fn default_boll_lower_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#8B5CF6", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+/// Bollinger Bands (`BOLL`) indicator configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BollConfig {
+    #[serde(default = "default_boll_period")]
+    pub period: usize,
+    #[serde(default = "default_boll_std_dev_tenths")]
+    pub std_dev_tenths: u16,
+    #[serde(default = "default_boll_upper_style")]
+    pub upper: IndicatorLineStyle,
+    #[serde(default = "default_boll_middle_style")]
+    pub middle: IndicatorLineStyle,
+    #[serde(default = "default_boll_lower_style")]
+    pub lower: IndicatorLineStyle,
+}
+
+impl Default for BollConfig {
+    fn default() -> Self {
+        Self {
+            period: default_boll_period(),
+            std_dev_tenths: default_boll_std_dev_tenths(),
+            upper: default_boll_upper_style(),
+            middle: default_boll_middle_style(),
+            lower: default_boll_lower_style(),
+        }
+    }
+}
+
+impl BollConfig {
+    pub fn clamped_period(&self) -> usize {
+        self.period.clamp(2, 500)
+    }
+
+    pub fn std_dev(&self) -> f64 {
+        f64::from(self.std_dev_tenths.clamp(5, 50)) / 10.0
+    }
+}
+
+fn default_macd_fast_period() -> usize {
+    12
+}
+
+fn default_macd_slow_period() -> usize {
+    26
+}
+
+fn default_macd_signal_period() -> usize {
+    9
+}
+
+fn default_macd_dif_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#3B82F6", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+fn default_macd_dea_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#F59E0B", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+fn default_macd_hist_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#10B981", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+/// MACD sub-pane indicator configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacdConfig {
+    #[serde(default = "default_macd_fast_period")]
+    pub fast_period: usize,
+    #[serde(default = "default_macd_slow_period")]
+    pub slow_period: usize,
+    #[serde(default = "default_macd_signal_period")]
+    pub signal_period: usize,
+    #[serde(default = "default_macd_dif_style")]
+    pub dif: IndicatorLineStyle,
+    #[serde(default = "default_macd_dea_style")]
+    pub dea: IndicatorLineStyle,
+    #[serde(default = "default_macd_hist_style")]
+    pub hist: IndicatorLineStyle,
+}
+
+impl Default for MacdConfig {
+    fn default() -> Self {
+        Self {
+            fast_period: default_macd_fast_period(),
+            slow_period: default_macd_slow_period(),
+            signal_period: default_macd_signal_period(),
+            dif: default_macd_dif_style(),
+            dea: default_macd_dea_style(),
+            hist: default_macd_hist_style(),
+        }
+    }
+}
+
+impl MacdConfig {
+    pub fn clamped_periods(&self) -> (usize, usize, usize) {
+        (
+            self.fast_period.clamp(1, 500),
+            self.slow_period.clamp(1, 500),
+            self.signal_period.clamp(1, 500),
+        )
+    }
+}
+
+fn default_rsi_period() -> usize {
+    14
+}
+
+fn default_rsi_overbought() -> u8 {
+    70
+}
+
+fn default_rsi_oversold() -> u8 {
+    30
+}
+
+fn default_rsi_line_style() -> IndicatorLineStyle {
+    IndicatorLineStyle::new("#8B5CF6", DEFAULT_INDICATOR_WIDTH_TENTHS)
+}
+
+/// Relative Strength Index (`RSI`) sub-pane indicator configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RsiConfig {
+    #[serde(default = "default_rsi_period")]
+    pub period: usize,
+    #[serde(default = "default_rsi_overbought")]
+    pub overbought: u8,
+    #[serde(default = "default_rsi_oversold")]
+    pub oversold: u8,
+    #[serde(default = "default_rsi_line_style")]
+    pub line: IndicatorLineStyle,
+}
+
+impl Default for RsiConfig {
+    fn default() -> Self {
+        Self {
+            period: default_rsi_period(),
+            overbought: default_rsi_overbought(),
+            oversold: default_rsi_oversold(),
+            line: default_rsi_line_style(),
+        }
+    }
+}
+
+impl RsiConfig {
+    pub fn clamped_period(&self) -> usize {
+        self.period.clamp(2, 500)
+    }
+
+    /// Return clamped `(oversold, overbought)` thresholds satisfying `1 <= oversold < overbought <= 99`.
+    pub fn clamped_bounds(&self) -> (u8, u8) {
+        let oversold = self.oversold.clamp(1, 98);
+        let overbought = self.overbought.clamp(oversold + 1, 99);
+        (oversold, overbought)
+    }
+}
+
+/// Aggregated customizable indicator parameters, colors, and widths persisted in `layout.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartIndicatorsConfig {
+    #[serde(default)]
+    pub ma: MaConfig,
+    #[serde(default)]
+    pub ema: EmaConfig,
+    #[serde(default)]
+    pub boll: BollConfig,
+    #[serde(default)]
+    pub macd: MacdConfig,
+    #[serde(default)]
+    pub rsi: RsiConfig,
+}
+
 /// Persisted display preferences for the K-line candlestick chart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChartDisplayPrefs {
     #[serde(default)]
     pub candle_colors: CandleColorScheme,
@@ -236,6 +605,8 @@ pub struct ChartDisplayPrefs {
     pub show_boll: bool,
     #[serde(default)]
     pub sub_indicator: SubIndicator,
+    #[serde(default)]
+    pub indicators: ChartIndicatorsConfig,
 }
 
 impl Default for ChartDisplayPrefs {
@@ -251,6 +622,7 @@ impl Default for ChartDisplayPrefs {
             show_ema: false,
             show_boll: false,
             sub_indicator: SubIndicator::Volume,
+            indicators: ChartIndicatorsConfig::default(),
         }
     }
 }
@@ -744,6 +1116,127 @@ mod tests {
         assert_eq!(SubIndicator::Macd.label(), "MACD");
         assert_eq!(SubIndicator::Rsi.label(), "RSI");
         assert_eq!(SubIndicator::None.label(), "隐藏");
+
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn indicator_configs_normalize_hex_default_on_legacy_json_and_roundtrip() {
+        assert_eq!(normalize_hex_color("#f0a"), Some("#FF00AA".into()));
+        assert_eq!(normalize_hex_color("0ea5e9"), Some("#0EA5E9".into()));
+        assert_eq!(normalize_hex_color("  #3b82f6  "), Some("#3B82F6".into()));
+        assert_eq!(normalize_hex_color("abc"), Some("#AABBCC".into()));
+        for invalid in ["", "#", "#12", "#12345", "#1234567", "#GGGGGG", "##3B82F6"] {
+            assert_eq!(
+                normalize_hex_color(invalid),
+                None,
+                "expected reject for '{invalid}'"
+            );
+        }
+        assert_eq!(parse_hex_color_rgb("#0EA5E9"), Some((0x0E, 0xA5, 0xE9)));
+        assert_eq!(parse_hex_color_rgb("f0a"), Some((0xFF, 0x00, 0xAA)));
+        for swatch in INDICATOR_COLOR_PALETTE {
+            assert_eq!(normalize_hex_color(swatch).as_deref(), Some(swatch));
+        }
+
+        let tmp = temp_dir("indicators_compat");
+        let path = layout_config_path(&tmp);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": LAYOUT_SCHEMA_VERSION,
+                "chart_display": {
+                    "candle_colors": "green_up_red_down",
+                    "show_grid": true,
+                    "show_volume": true,
+                    "show_ma": true
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let (loaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert_eq!(
+            loaded.chart_display.indicators,
+            ChartIndicatorsConfig::default()
+        );
+        assert_eq!(loaded.chart_display.indicators.ma.lines.len(), 3);
+        assert_eq!(loaded.chart_display.indicators.ma.lines[0].period, 7);
+        assert_eq!(loaded.chart_display.indicators.ma.lines[0].color, "#F59E0B");
+        assert_eq!(loaded.chart_display.indicators.ema.lines.len(), 2);
+        assert_eq!(loaded.chart_display.indicators.ema.lines[0].period, 12);
+        assert_eq!(loaded.chart_display.indicators.boll.period, 20);
+        assert!((loaded.chart_display.indicators.boll.std_dev() - 2.0).abs() < 1e-9);
+        assert_eq!(
+            loaded.chart_display.indicators.macd.clamped_periods(),
+            (12, 26, 9)
+        );
+        assert_eq!(loaded.chart_display.indicators.rsi.period, 14);
+        assert_eq!(
+            loaded.chart_display.indicators.rsi.clamped_bounds(),
+            (30, 70)
+        );
+
+        // Mutate indicator configs and verify lossless JSON roundtrip.
+        let updated = update_layout_config(&tmp, |cfg| {
+            let ind = &mut cfg.chart_display.indicators;
+            ind.ma.lines.push(MaLineConfig::new(200, "#06b6d4", 20));
+            ind.ma.lines[1].enabled = false;
+            ind.ema.lines[0].period = 9;
+            ind.ema.lines[0].width_tenths = 15;
+            ind.boll.period = 21;
+            ind.boll.std_dev_tenths = 25;
+            ind.boll.upper = IndicatorLineStyle::new("#ef4444", 20);
+            ind.macd.fast_period = 8;
+            ind.macd.slow_period = 21;
+            ind.macd.signal_period = 5;
+            ind.macd.dif.width_tenths = 30;
+            ind.rsi.period = 6;
+            ind.rsi.overbought = 80;
+            ind.rsi.oversold = 20;
+            ind.rsi.line.color = "#0EA5E9".into();
+        })
+        .unwrap();
+
+        let (reloaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert_eq!(reloaded, updated);
+        let ind = &reloaded.chart_display.indicators;
+        assert_eq!(ind.ma.lines.len(), 4);
+        assert_eq!(ind.ma.lines[3].period, 200);
+        assert_eq!(ind.ma.lines[3].color, "#06B6D4");
+        assert!((ind.ma.lines[3].width_px() - 2.0).abs() < 1e-6);
+        assert!(!ind.ma.lines[1].enabled);
+        assert!((ind.ema.lines[0].width_px() - 1.5).abs() < 1e-6);
+        assert!((ind.boll.std_dev() - 2.5).abs() < 1e-9);
+        assert_eq!(ind.boll.upper.color, "#EF4444");
+        assert_eq!(ind.macd.clamped_periods(), (8, 21, 5));
+        assert!((ind.macd.dif.width_px() - 3.0).abs() < 1e-6);
+        assert_eq!(ind.rsi.clamped_period(), 6);
+        assert_eq!(ind.rsi.clamped_bounds(), (20, 80));
+
+        // Verify clamping helpers handle extreme values gracefully.
+        let extreme_ma = MaLineConfig {
+            period: 9999,
+            enabled: true,
+            color: "invalid".into(),
+            width_tenths: 0,
+        };
+        assert_eq!(extreme_ma.clamped_period(), MaLineConfig::MAX_PERIOD);
+        assert!((extreme_ma.width_px() - 0.5).abs() < 1e-6);
+        assert_eq!(extreme_ma.normalized_color("#F59E0B"), "#F59E0B");
+
+        let inverted_rsi = RsiConfig {
+            period: 1,
+            overbought: 25,
+            oversold: 60,
+            line: IndicatorLineStyle::default(),
+        };
+        assert_eq!(inverted_rsi.clamped_period(), 2);
+        assert_eq!(inverted_rsi.clamped_bounds(), (60, 61));
 
         fs::remove_dir_all(&tmp).unwrap();
     }
