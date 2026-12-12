@@ -8,12 +8,204 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use delta_app::{BuildChannel, ErrorEnvelope};
+use nsh_core::element::PropEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::tray::CloseAction;
 
 pub const LAYOUT_SCHEMA_VERSION: u32 = 1;
 pub const SHELL_STATE_SCHEMA_VERSION: u32 = 1;
+
+fn default_true() -> bool {
+    true
+}
+
+/// Top-level workspace page shown in the central main surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, PropEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivePage {
+    #[default]
+    Chart,
+    Data,
+}
+
+impl ActivePage {
+    pub const ALL: [ActivePage; 2] = [Self::Chart, Self::Data];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chart => "chart",
+            Self::Data => "data",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Chart => "图表",
+            Self::Data => "数据",
+        }
+    }
+
+    pub const fn test_id(self) -> &'static str {
+        match self {
+            Self::Chart => "nav-page-chart",
+            Self::Data => "nav-page-data",
+        }
+    }
+}
+
+/// Desktop appearance mode persisted in `settings/layout.json`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, PropEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    Light,
+    Dark,
+    System,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 3] = [Self::Light, Self::Dark, Self::System];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Light => "浅色",
+            Self::Dark => "深色",
+            Self::System => "跟随系统",
+        }
+    }
+}
+
+/// Rising/falling candle color convention for K-line charts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, PropEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum CandleColorScheme {
+    #[default]
+    GreenUpRedDown,
+    RedUpGreenDown,
+}
+
+impl CandleColorScheme {
+    pub const ALL: [CandleColorScheme; 2] = [Self::GreenUpRedDown, Self::RedUpGreenDown];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GreenUpRedDown => "green_up_red_down",
+            Self::RedUpGreenDown => "red_up_green_down",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GreenUpRedDown => "绿涨红跌",
+            Self::RedUpGreenDown => "红涨绿跌",
+        }
+    }
+}
+
+/// Tool panels hosted inside the expandable right sidebar drawer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, PropEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum RightSidebarTool {
+    #[default]
+    ChartOverview,
+    ChartDisplay,
+    DataActivity,
+    DataStorage,
+    GlobalDatasets,
+}
+
+impl RightSidebarTool {
+    const CHART_TOOLS: [RightSidebarTool; 2] = [Self::ChartOverview, Self::ChartDisplay];
+    const DATA_TOOLS: [RightSidebarTool; 2] = [Self::DataActivity, Self::DataStorage];
+    const GLOBAL_TOOLS: [RightSidebarTool; 1] = [Self::GlobalDatasets];
+
+    pub const fn is_global(&self) -> bool {
+        matches!(self, Self::GlobalDatasets)
+    }
+
+    pub const fn page_scope(&self) -> Option<ActivePage> {
+        match self {
+            Self::ChartOverview | Self::ChartDisplay => Some(ActivePage::Chart),
+            Self::DataActivity | Self::DataStorage => Some(ActivePage::Data),
+            Self::GlobalDatasets => None,
+        }
+    }
+
+    pub const fn page_tools(page: ActivePage) -> &'static [RightSidebarTool] {
+        match page {
+            ActivePage::Chart => &Self::CHART_TOOLS,
+            ActivePage::Data => &Self::DATA_TOOLS,
+        }
+    }
+
+    pub const fn global_tools() -> &'static [RightSidebarTool] {
+        &Self::GLOBAL_TOOLS
+    }
+
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::ChartOverview => "标的概览",
+            Self::ChartDisplay => "图表设置",
+            Self::DataActivity => "下载任务",
+            Self::DataStorage => "存储摘要",
+            Self::GlobalDatasets => "本地数据",
+        }
+    }
+
+    pub const fn test_id(&self) -> &'static str {
+        match self {
+            Self::ChartOverview => "right-rail-chart-overview",
+            Self::ChartDisplay => "right-rail-chart-display",
+            Self::DataActivity => "right-rail-data-activity",
+            Self::DataStorage => "right-rail-data-storage",
+            Self::GlobalDatasets => "right-rail-global-datasets",
+        }
+    }
+}
+
+fn deserialize_right_sidebar_tool<'de, D>(deserializer: D) -> Result<RightSidebarTool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<RightSidebarTool>(value).unwrap_or_default())
+}
+
+/// Persisted display preferences for the K-line candlestick chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChartDisplayPrefs {
+    #[serde(default)]
+    pub candle_colors: CandleColorScheme,
+    #[serde(default = "default_true")]
+    pub show_grid: bool,
+    #[serde(default = "default_true")]
+    pub show_volume: bool,
+    #[serde(default = "default_true")]
+    pub show_high_low_markers: bool,
+    #[serde(default = "default_true")]
+    pub show_last_price_line: bool,
+}
+
+impl Default for ChartDisplayPrefs {
+    fn default() -> Self {
+        Self {
+            candle_colors: CandleColorScheme::default(),
+            show_grid: true,
+            show_volume: true,
+            show_high_low_markers: true,
+            show_last_price_line: true,
+        }
+    }
+}
 
 /// Persisted shell layout and close-button policy (`<data_dir>/settings/layout.json`).
 ///
@@ -24,6 +216,16 @@ pub struct ShellLayoutConfig {
     pub version: u32,
     #[serde(default)]
     pub close_action: CloseAction,
+    #[serde(default)]
+    pub active_page: ActivePage,
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub right_sidebar_open: bool,
+    #[serde(default, deserialize_with = "deserialize_right_sidebar_tool")]
+    pub right_sidebar_tool: RightSidebarTool,
+    #[serde(default)]
+    pub chart_display: ChartDisplayPrefs,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -33,6 +235,11 @@ impl Default for ShellLayoutConfig {
         Self {
             version: LAYOUT_SCHEMA_VERSION,
             close_action: CloseAction::default(),
+            active_page: ActivePage::default(),
+            theme_mode: ThemeMode::default(),
+            right_sidebar_open: false,
+            right_sidebar_tool: RightSidebarTool::default(),
+            chart_display: ChartDisplayPrefs::default(),
             extra: BTreeMap::new(),
         }
     }
@@ -54,6 +261,19 @@ pub fn save_layout_config(
     Ok(path)
 }
 
+/// Reload the latest `<data_dir>/settings/layout.json` from disk (preserving external edits to
+/// `close_action` and unknown `extra` keys), apply `mutate`, and save atomically.
+pub fn update_layout_config(
+    data_dir: &Path,
+    mutate: impl FnOnce(&mut ShellLayoutConfig),
+) -> Result<ShellLayoutConfig, ErrorEnvelope> {
+    let (mut cfg, _fallback) = load_or_default_layout(data_dir);
+    mutate(&mut cfg);
+    cfg.version = LAYOUT_SCHEMA_VERSION;
+    save_layout_config(data_dir, &cfg)?;
+    Ok(cfg)
+}
+
 /// Load `<data_dir>/settings/layout.json`, falling back to defaults if the file is corrupted or
 /// carries an unsupported schema version.
 pub fn load_or_default_layout(data_dir: &Path) -> (ShellLayoutConfig, Option<String>) {
@@ -70,8 +290,21 @@ pub fn load_or_default_layout(data_dir: &Path) -> (ShellLayoutConfig, Option<Str
             );
         }
     };
+    let had_legacy_global_settings = serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| {
+            v.get("right_sidebar_tool")
+                .and_then(|tool| tool.as_str())
+                .map(|s| s == "global_settings")
+        })
+        .unwrap_or(false);
     match serde_json::from_str::<ShellLayoutConfig>(&raw) {
-        Ok(cfg) if cfg.version == LAYOUT_SCHEMA_VERSION => (cfg, None),
+        Ok(mut cfg) if cfg.version == LAYOUT_SCHEMA_VERSION => {
+            if had_legacy_global_settings {
+                cfg.right_sidebar_open = false;
+            }
+            (cfg, None)
+        }
         Ok(cfg) => (
             ShellLayoutConfig::default(),
             Some(format!(
@@ -220,6 +453,170 @@ mod tests {
         let loaded = load_shell_state(&tmp).expect("shell state persisted");
         assert_eq!(loaded.pending_state, "unsaved shell preference");
         assert_eq!(loaded.schema_version, SHELL_STATE_SCHEMA_VERSION);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn workspace_layout_prefs_default_on_legacy_json_and_roundtrip_with_extra() {
+        let tmp = temp_dir("workspace_prefs");
+        let path = layout_config_path(&tmp);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": LAYOUT_SCHEMA_VERSION,
+                "close_action": "quit",
+                "custom_external_key": "keep-value"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let (loaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert_eq!(loaded.close_action, CloseAction::Quit);
+        assert_eq!(loaded.active_page, ActivePage::Chart);
+        assert_eq!(loaded.theme_mode, ThemeMode::Light);
+        assert!(!loaded.right_sidebar_open);
+        assert_eq!(loaded.right_sidebar_tool, RightSidebarTool::ChartOverview);
+        assert_eq!(loaded.chart_display, ChartDisplayPrefs::default());
+        assert_eq!(
+            loaded.extra.get("custom_external_key"),
+            Some(&json!("keep-value"))
+        );
+
+        let updated = update_layout_config(&tmp, |cfg| {
+            cfg.active_page = ActivePage::Data;
+            cfg.theme_mode = ThemeMode::Dark;
+            cfg.right_sidebar_open = true;
+            cfg.right_sidebar_tool = RightSidebarTool::DataActivity;
+            cfg.chart_display.candle_colors = CandleColorScheme::RedUpGreenDown;
+            cfg.chart_display.show_volume = false;
+        })
+        .unwrap();
+
+        assert_eq!(updated.close_action, CloseAction::Quit);
+        assert_eq!(
+            updated.extra.get("custom_external_key"),
+            Some(&json!("keep-value"))
+        );
+
+        let (reloaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert_eq!(reloaded, updated);
+        assert_eq!(reloaded.active_page, ActivePage::Data);
+        assert_eq!(reloaded.theme_mode, ThemeMode::Dark);
+        assert!(reloaded.right_sidebar_open);
+        assert_eq!(reloaded.right_sidebar_tool, RightSidebarTool::DataActivity);
+        assert_eq!(
+            reloaded.chart_display.candle_colors,
+            CandleColorScheme::RedUpGreenDown
+        );
+        assert!(!reloaded.chart_display.show_volume);
+        assert!(reloaded.chart_display.show_grid);
+        assert!(reloaded.chart_display.show_high_low_markers);
+        assert!(reloaded.chart_display.show_last_price_line);
+
+        // Verify RightSidebarTool metadata & scoping helpers.
+        assert!(!RightSidebarTool::ChartOverview.is_global());
+        assert_eq!(
+            RightSidebarTool::ChartOverview.page_scope(),
+            Some(ActivePage::Chart)
+        );
+        assert_eq!(
+            RightSidebarTool::DataStorage.page_scope(),
+            Some(ActivePage::Data)
+        );
+        assert!(RightSidebarTool::GlobalDatasets.is_global());
+        assert_eq!(RightSidebarTool::GlobalDatasets.page_scope(), None);
+        assert_eq!(
+            RightSidebarTool::page_tools(ActivePage::Chart),
+            &[
+                RightSidebarTool::ChartOverview,
+                RightSidebarTool::ChartDisplay
+            ]
+        );
+        assert_eq!(
+            RightSidebarTool::page_tools(ActivePage::Data),
+            &[
+                RightSidebarTool::DataActivity,
+                RightSidebarTool::DataStorage
+            ]
+        );
+        assert_eq!(
+            RightSidebarTool::global_tools(),
+            &[RightSidebarTool::GlobalDatasets]
+        );
+
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn legacy_global_settings_right_tool_migrates_cleanly_without_fallback() {
+        let tmp = temp_dir("legacy_global_settings");
+        let path = layout_config_path(&tmp);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": LAYOUT_SCHEMA_VERSION,
+                "close_action": "quit",
+                "active_page": "data",
+                "theme_mode": "dark",
+                "right_sidebar_open": true,
+                "right_sidebar_tool": "global_settings",
+                "chart_display": {
+                    "candle_colors": "red_up_green_down",
+                    "show_grid": false,
+                    "show_volume": true,
+                    "show_high_low_markers": false,
+                    "show_last_price_line": true
+                },
+                "custom_extra_key": "keep-value"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let (loaded, fb) = load_or_default_layout(&tmp);
+        assert!(fb.is_none());
+        assert!(!loaded.right_sidebar_open);
+        assert_eq!(loaded.right_sidebar_tool, RightSidebarTool::ChartOverview);
+        assert_eq!(loaded.close_action, CloseAction::Quit);
+        assert_eq!(loaded.active_page, ActivePage::Data);
+        assert_eq!(loaded.theme_mode, ThemeMode::Dark);
+        assert_eq!(
+            loaded.chart_display.candle_colors,
+            CandleColorScheme::RedUpGreenDown
+        );
+        assert!(!loaded.chart_display.show_grid);
+        assert!(!loaded.chart_display.show_high_low_markers);
+        assert_eq!(
+            loaded.extra.get("custom_extra_key"),
+            Some(&json!("keep-value"))
+        );
+
+        // Unknown future tool strings also map to default without failing deserialization.
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": LAYOUT_SCHEMA_VERSION,
+                "close_action": "quit",
+                "right_sidebar_open": true,
+                "right_sidebar_tool": "future_unknown_tool"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (future_loaded, future_fb) = load_or_default_layout(&tmp);
+        assert!(future_fb.is_none());
+        assert!(future_loaded.right_sidebar_open);
+        assert_eq!(
+            future_loaded.right_sidebar_tool,
+            RightSidebarTool::ChartOverview
+        );
+        assert_eq!(future_loaded.close_action, CloseAction::Quit);
+
         fs::remove_dir_all(&tmp).unwrap();
     }
 }

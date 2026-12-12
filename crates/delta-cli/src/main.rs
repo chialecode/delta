@@ -1,5 +1,6 @@
 mod cli_args;
 mod installer;
+mod kline_cmd;
 mod packaging;
 mod verify_common;
 mod verify_m3;
@@ -90,6 +91,7 @@ fn print_usage() {
         "delta-cli (D-43 clean NSH shell baseline) - packaging, installer, credential, control and M3 gate operations\n\
          Subcommands:\n\
          - credential set|get|delete --provider <p> --user <u> --stdin [--prefix <pfx>]\n\
+         - kline download|list|read|delete|symbols [--symbol BTC-USDT] [--market spot|swap] [--timeframe 15m] [--range 30d]\n\
          - package-build [--identity delta-dev|delta-test|delta-dev-test] [--version <v>] [--out-dir <dir>] (installer in dist/; older ones of that identity removed)\n\
          - install-dev [--package <setup.exe>] (default: newest delta-dev installer in dist/; always starts the app again with --background)\n\
          - release-build --version 0.1.N [--key-file <file>] [--out-dir <dir>] | release-build --test-identity --key-file <throw-away key> (test rehearsal)\n\
@@ -401,6 +403,9 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
                 "data_preserved": true,
             }));
             Ok(ExitCode::SUCCESS)
+        }
+        "kline" => {
+            kline_cmd::run_kline_command(&sub_args, channel_override, cli_data_dir.as_deref())
         }
         "verify-stage" => {
             let flags = ParsedFlags::parse(
