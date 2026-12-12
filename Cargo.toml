@@ -21,7 +21,7 @@ sha2 = "0.11"
 hex = "0.4"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "gzip"] }
-zip = { version = "=9.8.1", default-features = false, features = ["deflate"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 thiserror = "2.0"
 semver = "1.0.28"
 ed25519-dalek = "3.0"

@@ -4,7 +4,7 @@ DELTA - Third-Party Open Source Software Notices
 DELTA is licensed under the MIT License (see LICENSE).
 The current graph from `cargo metadata --locked --format-version 1` has 3 workspace
 packages + 397 resolved third-party dependency packages (Cargo.lock SHA-256, LF:
-3efc058d17f0eca811362ffae55fdc7a5d032d1436b9c402184970d2be90e6b3). Every package
+88de0b4db399a1fa7fdd66374c13ea5ba7d870eb03745fc5ee1a97c97a62d809). Every package
 build regenerates and bundles the complete inventory via
 `scripts/collect_third_party_licenses.py`, so the `third-party-licenses/` directory
 of each installer/package is authoritative.
@@ -52,7 +52,7 @@ No MPL-2.0 crates are present in the current locked dependency graph.
 - `chrono` v0.4.45 (MIT OR Apache-2.0, MIT selected)
 - `windows-sys` v0.52.0 (MIT OR Apache-2.0, MIT selected)
 - `windows-sys` v0.61.2 (MIT OR Apache-2.0, MIT selected)
-- `zip` v9.8.1 (MIT)
+- `zip` v9.9.0 (MIT)
 - `ring` v0.17.14 (Apache-2.0 AND ISC)
 - `winx` v0.36.5 (Apache-2.0 WITH LLVM-exception)
 
