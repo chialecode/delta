@@ -1,13 +1,12 @@
-"""Dependency inventory and vulnerability check (decision of 2026-11-14, dev-rules/quality-gates.md#dependencies).
+"""Dependency inventory and vulnerability check (dev-rules/quality-gates.md#dependencies).
 
-    python scripts/deps.py           inventory: run when a stage starts and again before the stage hand-over
-    python scripts/deps.py --audit   known vulnerabilities: a failure blocks the stage hand-over
+    python scripts/deps.py           inventory: list newer stable direct dependencies and Rust toolchain
+    python scripts/deps.py --audit   known vulnerabilities: a failure blocks release
 
 The inventory lists every direct crates.io dependency of the workspace with a newer, not yanked, stable
-version at least MIN_AGE_DAYS old (the same age as Dependabot's cooldown in .github/dependabot.yml), split
-into compatible updates (`cargo update` can take them) and breaking ones (Cargo.toml has to change), plus
-the newest Rust release of that age against rust-toolchain.toml. It only reports; what to upgrade is
-decided in the stage plan.
+version (without any release-age wait, matching .github/dependabot.yml), split into compatible updates
+(`cargo update` can take them) and breaking ones (Cargo.toml has to change), plus the newest stable Rust
+release against rust-toolchain.toml. It only reports; upgrades are decided in maintenance PRs.
 
 The audit asks OSV (https://osv.dev, which carries the RustSec advisory database) about every crates.io
 package in Cargo.lock. It exits 1 on a vulnerability not listed in scripts/deps-exceptions.json, or on an
@@ -35,7 +34,6 @@ from pathlib import Path
 from _quiet import run_quiet
 
 ROOT = Path(__file__).resolve().parents[1]
-MIN_AGE_DAYS = 7
 OSV_BATCH_SIZE = 500
 USER_AGENT = "delta-dependency-inventory"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
@@ -92,7 +90,7 @@ def index_path(name: str) -> str:
 
 
 def age_days(stamp: str, now: datetime) -> int:
-    return (now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))).days
+    return max(0, (now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))).days)
 
 
 def parse_review_by(raw: object) -> date | None:
@@ -136,13 +134,20 @@ def direct_dependencies(root: Path = ROOT) -> list[tuple[str, str]]:
         raise NotRun(f"cargo metadata: unexpected payload: {error}") from error
 
 
-def inventory() -> int:
-    now = datetime.now(timezone.utc)
+def _format_release(release: tuple[tuple[int, int, int], str, int | None], kind: str) -> str:
+    _, version, days = release
+    if days is None:
+        return f"{version} ({kind})"
+    return f"{version} ({kind}, {days} days)"
+
+
+def inventory(root: Path = ROOT, now: datetime | None = None) -> int:
+    current_time = now or datetime.now(timezone.utc)
 
     def newer(item: tuple[str, str]) -> dict:
         name, current = item
         current_parts = stable(current) or (0, 0, 0)
-        releases = []
+        releases: list[tuple[tuple[int, int, int], str, int | None]] = []
         url = f"https://index.crates.io/{index_path(name)}"
         for line in fetch(url).splitlines():
             if not line.strip():
@@ -153,81 +158,75 @@ def inventory() -> int:
             except (ValueError, KeyError, TypeError) as error:
                 raise NotRun(f"{url}: malformed index line: {error}") from error
             parts = stable(vers)
-            if parts and parts > current_parts and not entry.get("yanked") and entry.get("pubtime"):
-                try:
-                    age = age_days(entry["pubtime"], now)
-                except ValueError as error:
-                    raise NotRun(f"{url}: invalid pubtime: {error}") from error
+            if parts and parts > current_parts and not entry.get("yanked"):
+                pubtime = entry.get("pubtime")
+                if pubtime:
+                    try:
+                        age: int | None = age_days(pubtime, current_time)
+                    except (AttributeError, ValueError, TypeError) as error:
+                        raise NotRun(f"{url}: invalid pubtime: {error}") from error
+                else:
+                    age = None
                 releases.append((parts, vers, age))
         releases.sort(reverse=True)
-        ripe = [release for release in releases if release[2] >= MIN_AGE_DAYS]
-        same = next((r for r in ripe if compatible(r[0], current_parts)), None)
-        breaking = next((r for r in ripe if not compatible(r[0], current_parts)), None)
+        same = next((r for r in releases if compatible(r[0], current_parts)), None)
+        breaking = next((r for r in releases if not compatible(r[0], current_parts)), None)
         return {
             "name": name,
             "current": current,
             "compatible": same,
             "breaking": breaking,
-            "newest": releases[0] if releases else None,
         }
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        rows = list(pool.map(newer, direct_dependencies()))
+        rows = list(pool.map(newer, direct_dependencies(root)))
 
-    toolchain = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))[
+    toolchain = tomllib.loads((root / "rust-toolchain.toml").read_text(encoding="utf-8"))[
         "toolchain"
     ]["channel"]
-    rust = {
+    rust: dict[str, object] = {
         "name": "rust (rust-toolchain.toml)",
         "current": toolchain,
         "compatible": None,
         "breaking": None,
-        "newest": None,
     }
     current_rust = stable(toolchain)
     if current_rust:
         releases = fetch_json("https://api.github.com/repos/rust-lang/rust/releases?per_page=20")
         if not isinstance(releases, list):
             raise NotRun("GitHub releases API returned unexpected payload")
-        candidates = []
+        candidates: list[tuple[tuple[int, int, int], str, int | None]] = []
         try:
             for r in releases:
                 tag = r.get("tag_name", "")
                 parts = stable(tag)
-                if parts and parts > current_rust and not r.get("prerelease") and r.get("published_at"):
-                    candidates.append((parts, tag, age_days(r["published_at"], now)))
+                if parts and parts > current_rust and not r.get("prerelease"):
+                    published_at = r.get("published_at")
+                    age = age_days(published_at, current_time) if published_at else None
+                    candidates.append((parts, tag, age))
         except (AttributeError, ValueError, TypeError) as error:
             raise NotRun(f"GitHub releases API malformed entry: {error}") from error
         candidates.sort(reverse=True)
-        rust["newest"] = candidates[0] if candidates else None
-        rust["compatible"] = next((c for c in candidates if c[2] >= MIN_AGE_DAYS), None)
+        rust["compatible"] = candidates[0] if candidates else None
     rows.append(rust)
 
     due = [row for row in rows if row["compatible"] or row["breaking"]]
-    print(
-        f"[deps] newer stable versions at least {MIN_AGE_DAYS} days old (direct crates.io dependencies and the toolchain):"
-    )
+    print("[deps] newer stable versions (direct crates.io dependencies and the toolchain):")
     for row in due:
         parts = []
         if row["compatible"]:
-            parts.append(f"{row['compatible'][1]} (compatible, {row['compatible'][2]} days)")
+            parts.append(_format_release(row["compatible"], "compatible"))
         if row["breaking"]:
-            parts.append(f"{row['breaking'][1]} (breaking, {row['breaking'][2]} days)")
+            parts.append(_format_release(row["breaking"], "breaking"))
         print(f"  {row['name']} {row['current']} -> {', '.join(parts)}")
     if not due:
         print("  none")
-    waiting = [row for row in rows if row["newest"] and row["newest"][2] < MIN_AGE_DAYS]
-    if waiting:
-        print(f"[deps] newer, but younger than {MIN_AGE_DAYS} days (not due yet):")
-        for row in waiting:
-            print(f"  {row['name']} {row['current']} -> {row['newest'][1]} ({row['newest'][2]} days)")
     print(
         json.dumps(
             {
                 "status": "reported",
                 "check": "dependency-inventory",
                 "due": len(due),
-                "waiting": len(waiting),
             }
         )
     )
