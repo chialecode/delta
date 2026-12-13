@@ -39,14 +39,14 @@
 
 要求 Python 3.12+ 标准库，无第三方包依赖。`check_docs.py` 校验：
 
-1. 全部自有 Markdown 均已在 [document-registry.json](../governance/document-registry.json) 登记，且 `kind/status/owner/scope/reviewed/basis` 合法；
-2. `currentStage` 与 `retireAfter` 按里程碑序（`M1 < M2 < M3 < M4 < M5 < M6 < M7`）一致，防止跨阶段遗留过程文档；
-3. 全仓 `active`/`draft` 正本无旧 `S0`–`S4` 或 `R1`–`R2` 阶段名回流；
-4. 内联相对链接、文件存在性与标题/显式 HTML 锚点有效；
-5. `CLAUDE.md` 仅包含 `@AGENTS.md`；
-6. [需求文档](../requirements/product-requirements.md) 的 65 项 FR/NFR、[实施路线](../engineering/delivery-plan.md) 的 33 项 AC 与 [traceability.json](../delivery/traceability.json) 双向完整映射，全部 `P0` 保持 `stage = "M2"`，且正本中引用的 `FR-*`/`NFR-*`/`AC-*` 编号均真实存在；
-7. 若存在当前阶段用例清单（`docs/delivery/<currentStage 小写>-stage-cases.json`，当前为 `m3-stage-cases.json`），自动校验用例字段与阶段需求覆盖；存在阶段计划文件 `docs/delivery/stage-plan.md` 时再交叉校验工作包引用（D-38 后计划在 issue 里，该文件已退役）；
-8. **公开内容与秘密/本机路径门禁**：扫描工作树（跟踪文件与未忽略的未跟踪文件），拦截本机绝对路径（Windows 盘符路径或 Unix 用户目录路径）、私钥/API Token、内嵌凭据 URL 以及禁止入库的 `.env`/`.sqlite`/`.db` 等敏感文件。
+1. **Gen-2 必需入口与受控 `docs/` 子目录**：校验全部必需根文档（含 `README.md` / `README.en.md` / `CHANGELOG.md` / `AGENTS.md` / `CLAUDE.md` 等）与核心治理/交付文件齐全，强制 `docs/` 仅使用白名单子目录，禁止重新引入已退役的手工登记表；
+2. **阶段命名卫生**：全仓规范正本（`requirements/`、`design/`、`engineering/delivery-plan.md`、`delivery/`）无旧 `S0`–`S4` 或 `R1`–`R2` 阶段名回流；
+3. **链接与锚点完整性**：内联相对链接、文件存在性与标题/显式 HTML 锚点有效（禁用引用式链接）；
+4. **`CLAUDE.md` 单行软指针**：`CLAUDE.md` 仅包含 `@AGENTS.md`；
+5. **需求与验收双向追溯**：[需求文档](../requirements/product-requirements.md) 的 65 项 FR/NFR、[实施路线](../engineering/delivery-plan.md) 的 33 项 AC 与 [traceability.json](../delivery/traceability.json) 双向完整映射，全部 `P0` 保持 `stage = "M2"`，且正本中引用的 `FR-*`/`NFR-*`/`AC-*` 编号均真实存在；
+6. **阶段用例清单校验**：自动扫描并校验 `docs/delivery/` 下全部现存的 `m[1-7]-stage-cases.json`（当前为 `m3-stage-cases.json`）字段与需求/AC 覆盖；存在阶段计划文件 `docs/delivery/stage-plan.md` 时再交叉校验工作包引用（D-38 后计划在 issue 里，该文件已退役）；
+7. **四项零依赖 CI 机械防漂移守卫**：① **工具链锁文件一致**（读取 `rust-toolchain.toml` 锁定版本，断言 `README.md` 与 `README.en.md` 精确匹配）；② **Schema 版本守卫**（抽取 `crates/**/src/**/*.rs` 中的现行 `*SCHEMA_VERSION` 常量如 `BACKUP_SCHEMA_VERSION` / `LAYOUT_SCHEMA_VERSION`，校验文档引用与代码一致）；③ **反幽灵依赖守卫**（禁止 `README.md` / `README.en.md` 现行技术栈肯定性宣称已退役的 `GPUI`、`delta-model` 或 `delta-core`）；④ **双语 `README.md` ↔ `README.en.md` 对齐**（校验二级标题 `## ` 数量一致、顶部互链切换器、磁盘 `docs/assets/*` 图片集合完全一致，以及 `README.en.md` 中全部纯中文 `docs/` 链接带 `(zh-CN)` 标识）；
+8. **公开内容与秘密/本机路径/同级仓防泄露门禁**：扫描工作树（跟踪文件与未忽略的未跟踪文件），拦截本机绝对路径（Windows 盘符路径或 Unix 用户目录路径）、私钥/API Token、内嵌凭据 URL、动态发现的参考/同级仓库名以及禁止入库的 `.env`/`.sqlite`/`.db` 等敏感文件。
 
 ## 2. 工程必需门禁与前台无干扰约束
 

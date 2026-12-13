@@ -3,7 +3,7 @@
 > [!NOTE]
 > **D-43 重建基线**：本文保留为后续业务重建的目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块（见 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md)）。
 
-版本 0.3 · 2026-11-08 · 依据 D-08 与 [ADR-0002](../decisions/0002-ai-integration.md)。M2 已建立 `delta-model` 与 `delta-app::ai`，回环验证与真实服务结论分别见 [阶段报告](../evidence/2026-11-09-m2-stage-report.md)。
+版本 0.3 · 2026-11-08 · 依据 D-08 与 [ADR-0002](../decisions/0002-ai-integration.md)。D-43 前 M2 曾建立 `delta-model` 与 `delta-app::ai`（已随 D-43 清理，待 M2 重新实现；历史回环验证与真实服务结论归档见 [阶段报告](../evidence/2026-11-09-m2-stage-report.md)）。
 
 ## 1. 范围与参考方式
 
@@ -21,7 +21,7 @@
 | `AgentRuntime`（Rust 应用层） | 冻结 scope、工具循环、预算、报告验证、上下文编排 | 工具只经 AnalysisToolGateway；模型返回的授权字段无效 |
 | SQLite 会话仓储 | 转录、工具回执、运行状态、检查点和压缩来源 | Rust 写入，数据库迁移；UI 仅是投影，详见 [上下文状态](context-state-management.md) |
 
-实际传输实现位于 `delta-model`，业务编排位于 `delta-app::ai`；桌面只使用 `delta-app` DTO，不直接依赖模型、网络或存储 crate。
+目标分层规划由待重建的 `delta-model` 承担传输实现、`delta-app::ai` 承担业务编排；桌面只使用 `delta-app` DTO，不直接依赖模型、网络或存储 crate。
 
 ## 3. 最小公共契约
 

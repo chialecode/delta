@@ -17,13 +17,14 @@ import quick_gate
 
 
 def _git(cwd: Path, *args: str) -> str:
-    env = dict(os.environ)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GCM_INTERACTIVE"] = "never"
-    env["GIT_AUTHOR_NAME"] = "Test"
-    env["GIT_AUTHOR_EMAIL"] = "test@example.com"
-    env["GIT_COMMITTER_NAME"] = "Test"
-    env["GIT_COMMITTER_EMAIL"] = "test@example.com"
+    env = _quiet.quiet_env(
+        {
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+    )
     proc = subprocess.run(
         ["git", *args],
         cwd=cwd,
@@ -201,16 +202,19 @@ class QuickGateTests(unittest.TestCase):
         self.assertFalse(empty["run_scripts"])
         self.assertFalse(empty["run_rust"])
 
-        # Docs-only diff skips scripts and Rust.
+        # Docs-only diff skips scripts and Rust (including README.en.md and docs/assets/).
         docs = quick_gate.classify_ci_scope(
             [
+                "README.en.md",
                 "docs/dev-rules/quality-gates.md",
-                "docs/governance/document-registry.json",
+                "docs/assets/architecture-dark.svg",
+                "docs/assets/shell-light.png",
                 ".github/ISSUE_TEMPLATE/bug.yml",
             ]
         )
         self.assertFalse(docs["run_scripts"])
         self.assertFalse(docs["run_rust"])
+        self.assertFalse(docs["run_icon_tests"])
 
         # Scripts / PR template / release.yml / hook diffs run scripts, skip Rust.
         for path in (
@@ -326,7 +330,10 @@ class QuickGateTests(unittest.TestCase):
             captured["kwargs"] = kwargs
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-        with patch.object(_quiet.subprocess, "run", side_effect=fake_run):
+        with (
+            patch.dict(os.environ, {"GIT_DIR": "fake-hook-dir", "GIT_WORK_TREE": "fake-wt"}),
+            patch.object(_quiet.subprocess, "run", side_effect=fake_run),
+        ):
             _quiet.run_quiet(["git", "status"], cwd=Path("."), capture=True, timeout=15)
         kwargs = captured["kwargs"]
         self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
@@ -334,6 +341,8 @@ class QuickGateTests(unittest.TestCase):
         self.assertEqual(kwargs["encoding"], "utf-8")
         self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
         self.assertEqual(kwargs["env"]["GCM_INTERACTIVE"], "never")
+        self.assertNotIn("GIT_DIR", kwargs["env"])
+        self.assertNotIn("GIT_WORK_TREE", kwargs["env"])
         if sys.platform == "win32":
             self.assertEqual(
                 kwargs["creationflags"],

@@ -7,6 +7,9 @@
 # the remote `main-protection` ruleset and its required `repository-quality` check.
 set -eu
 root=$(git rev-parse --show-toplevel)
+# Clear hook-injected GIT_* overrides (set by git in linked worktrees) so child scripts and
+# temp-repo unit tests respect their explicit cwd / `-C` instead of targeting this repository.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 # Pick an interpreter that really runs and is new enough for the gate (3.12+, it imports
 # tomllib); the Windows Store "python" alias exists but fails.
 py=

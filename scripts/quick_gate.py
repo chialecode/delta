@@ -48,6 +48,7 @@ ICON_PATHS = (
 DOCS_ONLY_EXACT: set[str] = set()
 DOCS_ONLY_PREFIXES = (
     ".github/ISSUE_TEMPLATE/",
+    "docs/assets/",
 )
 SCRIPTS_ONLY_EXACT = {
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -260,8 +261,6 @@ def _is_docs_only_path(path: str) -> bool:
     if any(path.startswith(prefix) for prefix in DOCS_ONLY_PREFIXES):
         return True
     if path.endswith(".md"):
-        return True
-    if path == "docs/governance/document-registry.json":
         return True
     return False
 

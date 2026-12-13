@@ -28,8 +28,21 @@ QUIET_ENV_DEFAULTS: dict[str, str] = {
 }
 
 
+GIT_HOOK_OVERRIDE_VARS: tuple[str, ...] = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+)
+
+
 def quiet_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
+    for var in GIT_HOOK_OVERRIDE_VARS:
+        env.pop(var, None)
     env.update(QUIET_ENV_DEFAULTS)
     if extra:
         env.update(extra)

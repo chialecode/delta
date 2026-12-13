@@ -9,7 +9,7 @@
 
 ```mermaid
 flowchart LR
-  UI[GPUI 界面] --> App[应用能力入口]
+  UI[NSH 桌面界面] --> App[应用能力入口]
   AI[Rust AgentRuntime] --> Gate[Rust 工具与范围校验]
   Gate --> App
   App --> Core[领域与分析]
@@ -79,9 +79,11 @@ ModelClient 负责类型化请求与协议事件，AgentRuntime 负责工具循�
 
 相同 scope/版本的 UI 查询与 AI 工具数值、质量和证据一致；未知工具、伪造范围、陈旧 generation 和失效引用均被拒绝。覆盖重复请求、并发更正、取消晚到响应、断开恢复、错误映射、金额跨语言无损和协议版本不匹配。首轮场景见路线中的 AC 与各阶段（M1–M7）验收用例。
 
-## 7. M1–M5 实际接口实现
+## 7. D-43 前 M1–M5 接口契约参考（待重建）
 
-M1–M4 的消费者包括 CLI、GPUI 桌面工作台（`delta-desktop`）与只读 AI 复盘工具网关（`AnalysisToolGateway`）。`AppHost` 在单写者宿主线程上持有 `AppService`（对外零 `pub async fn`），提供带范围的查询契约（`AnalysisScope` → `ResultEnvelope<T>` + `EvidenceRef` + `m2-ledger-1`）与统一能力目录（`CapabilityCatalog`）。真实账本范围下 AI 只读工具严格投影自能力目录的 7 项只读子集（`scope.describe`、`report.period_breakdown`、`ledger.list_transactions`、`ledger.holdings_lots`、`reconcile.list_issues`、`data.quality_summary`、`journal.search_notes`），同一范围与版本下桌面 UI 查询与 AI 工具调用执行同一函数并产生逐字段一致的 `ResultEnvelope`（`M2-A-01`）。
+> 本节记录 D-43 重建前曾验证过的接口形态作为目标重建参考；当前干净 NSH 3-crate 工作区尚未重新建立 `AppService`、`delta-model`、`delta-data` 或 `training` 子命令。
+
+规划消费者包括 CLI、NSH 桌面工作台（`delta-desktop`）与只读 AI 复盘工具网关（`AnalysisToolGateway`）。原设计由 `AppHost` 在单写者宿主线程上持有 `AppService`（对外零 `pub async fn`），提供带范围的查询契约（`AnalysisScope` → `ResultEnvelope<T>` + `EvidenceRef` + `m2-ledger-1`）与统一能力目录（`CapabilityCatalog`）。真实账本范围下 AI 只读工具严格投影自能力目录的 7 项只读子集（`scope.describe`、`report.period_breakdown`、`ledger.list_transactions`、`ledger.holdings_lots`、`reconcile.list_issues`、`data.quality_summary`、`journal.search_notes`），同一范围与版本下桌面 UI 查询与 AI 工具调用执行同一函数并产生逐字段一致的 `ResultEnvelope`（`M2-A-01`）。
 
 `AnalysisScope` 实际包含 `target`、解析后的 `resolved_accounts`、`start_date`、`as_of_date`、`report_currency`、`dataset_version`、`ledger_revision`、`journal_revision`、`visible_until`、`include_notes` 与 `versions_frozen`。第一次解析把 latest 与账户成员解析成明确快照；冻结后，`dataset_version=0` 表示尚无行情，空账户集表示没有获准账户，不能因新数据或新账户自动扩大。当前不支持的旧账本修订明确拒绝；笔记内容与权限指纹变化使冻结范围失效。日期查询同时执行期间与截止校验，工具参数不能覆盖宿主范围。
 
@@ -93,7 +95,7 @@ AI 每个 run 从 SQLite Backup API 取得一致的私有内存副本，全部�
 
 长作业句柄保留独立宿主引用和写入 lease。取消回执表示已接受取消，`worker_finished` 才表示后台资源已释放；同步进度报告真实 phase 与 prepared/published 数量。取消与 deadline 会中断在途 provider future 和重试等待，不能只在两次 HTTP 请求之间检查。
 
-`FixtureAccountProvider::from_recorded_response` 只解析声明的合成 OKX/Binance 原生 data 数组，不发网络请求；`ModelClient` 在 `delta-model` 中实现 `openai-responses` 与 `openai-chat-completions` 双协议 SSE 适配，经本地回环服务完成全套协议与流式边界验证（`M2-K03` / `M2-A-13`），真实在线模型服务由用户按 `ACT-01` 配置后启用。
+在 D-43 前 M2 参考实现中，`FixtureAccountProvider::from_recorded_response` 只解析声明的合成 OKX/Binance 原生 data 数组、不发网络请求；`ModelClient` 规划由待重建的 `delta-model` 承担 `openai-responses` 与 `openai-chat-completions` 双协议 SSE 适配，历史回环验证见 `M2-K03` / `M2-A-13` 归档证据，真实在线模型服务由用户按 `ACT-01` 配置后启用。
 
 M4 训练工作流在 `AppService` 与 `AppHost` 上新增完整同步训练接口（费用模板版本管理、运行创建/重抽/启停/推进/结束/揭示/重试/重放/删除预览、委托预览与提交/撤单、训练笔记与归档、自主评分、`get_training_workspace_snapshot`、`get_training_report` 与 `open_training_evidence`），`delta-desktop` 与 `delta-cli training` 直接消费同一批 DTO 并输出一致的数据/引擎/费用版本（`M4-A-15`）。所有训练行情与公司行动读取均由 `delta-data::m4_schema` SQL 截断端口提供（`delta-app` 生产代码对 `bar` 表零裸查询，`M4-K01`）；未达到 `finished` 显式揭示前，隐藏运行在全部出站 DTO 与工具回执中脱敏真实标的与日期。`ScopeTarget::TrainingRun(run_id)` 仅对 `finished` 运行放行（否则返回 `SIM_AI_REVIEW_REQUIRES_FINISHED` / `SCOPE_DENIED`），清空 `resolved_accounts` 阻断真实账本工具，只开放 `training.run_summary`、`training.orders_and_fills`、`training.report`、`training.notes`、`training.revealed_bars` 五项只读工具，并将范围修订绑定至 `latest_state_hash + revealed`（`M4-A-14`）。开放导出同步生成 `simulation/simulation_bundle.json` 与 8 张 `simulation/*.csv`（`M4-A-11`）。
 

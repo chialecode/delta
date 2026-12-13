@@ -3,7 +3,7 @@
 > [!NOTE]
 > **D-43 重建基线**：本文保留为后续业务重建的目标设计草案，当前干净 NSH 外壳尚未实现其中业务模块（见 [D-43](../decisions/confirmed-decisions.md#d-43) 与 [ADR-0004](../decisions/0004-nsh-clean-shell.md)）。
 
-版本 0.7 · 2026-11-15 · 所有消费者共用的金融口径；M1 整库解释计算版本为 `m1-ledger-3`，M2 带范围期间损益分解与 `LEDGER-01` 现金换汇计算版本为 `m2-ledger-1`，M4 K 线训练模拟撮合引擎版本为 `m4-sim-1`、训练报告计算版本为 `m4-report-1`；M5 新训练运行使用撮合引擎 `m5-sim-2`（旧运行永远按冻结的 `m4-sim-1` 重放）与练习账户分析 `m5-account-report-1`；策略回测（M6）仍属后续阶段。
+版本 0.7 · 2026-11-15 · 所有消费者共用的金融目标口径；D-43 前 M1–M5 曾验证过的计算版本基线为 `m1-ledger-3`（M1 整库解释）、`m2-ledger-1`（M2 期间损益分解与 `LEDGER-01` 现金换汇）、`m4-sim-1` / `m4-report-1`（M4 模拟撮合与训练报告）、`m5-sim-2` / `m5-account-report-1`（M5 撮合引擎与练习账户分析，旧运行按冻结 `m4-sim-1` 重放），上述业务实现已随 D-43 清理，待 M1/M2/M4/M5 重建时沿用或演进；策略回测（M6）仍属后续阶段。
 
 ## 1. 数值、范围和时间
 
@@ -121,7 +121,7 @@ sum(CF_i / (1 + r)^((date_i - date_0) / 365)) = 0, r > -1
 
 MAE/MFE 按持仓期间可获得的价格序列计算；仅日线数据时为日线精度的估计，多次加仓/减仓时说明以逐时持仓损益还是入场单位价格衡量。
 
-M4 训练报告（`delta-core::sim_report`，版本 `m4-report-1`）全部使用 `Decimal` 从命令/事件与可见行情计算：期末权益与收益率、已实现/未实现损益、费用合计、逐日收盘权益曲线与最大回撤、持仓时间占比。已关闭交易组定义为“空仓 → 持仓 → 空仓”（`ClosedTradeGroup`），胜率单独列出零盈亏组，盈亏比与 Profit Factor 在无已关闭交易、零亏损或零盈利时返回显式状态（`NoClosedTrades` / `NoLosses` / `NoWins`），期望值附样本数。MAE/MFE 以交易组加权平均入场价为基准，入场根只取入场成交点之后的路径极值（`bar_path_slice_extrema`），出场根只取出场点之前的路径极值，同时输出每单位价格与百分比（日线精度估计）。**计划执行率**（`PlanExecutionSummary`）统计携带预设止损/止盈计划（附带单或 OCO）的已关闭交易组中，按计划退出或在 `training_note` 记录了显式偏离理由的比例，无计划交易（`Unplanned`）与零计划运行（`NoPlannedTrades`）单独标识。基准采用同期、同初始资金、同一 `fee_profile_version` 的买入持有（`compute_buy_and_hold_benchmark`）；`SampleLimitations` 固定输出交易组数量、歧义成交数（`ambiguous_fill_count`）、`O → L → H → C` 路径假设、整笔成交假设、费用场景假设、隐藏模式未变换价格水平、期末未平仓按最后收盘估值及除权日分红入账假设。
+M4 训练报告目标设计（原 `delta-core::sim_report` 契约，版本 `m4-report-1`，待 M4 重建）全部使用 `Decimal` 从命令/事件与可见行情计算：期末权益与收益率、已实现/未实现损益、费用合计、逐日收盘权益曲线与最大回撤、持仓时间占比。已关闭交易组定义为“空仓 → 持仓 → 空仓”（`ClosedTradeGroup`），胜率单独列出零盈亏组，盈亏比与 Profit Factor 在无已关闭交易、零亏损或零盈利时返回显式状态（`NoClosedTrades` / `NoLosses` / `NoWins`），期望值附样本数。MAE/MFE 以交易组加权平均入场价为基准，入场根只取入场成交点之后的路径极值（`bar_path_slice_extrema`），出场根只取出场点之前的路径极值，同时输出每单位价格与百分比（日线精度估计）。**计划执行率**（`PlanExecutionSummary`）统计携带预设止损/止盈计划（附带单或 OCO）的已关闭交易组中，按计划退出或在 `training_note` 记录了显式偏离理由的比例，无计划交易（`Unplanned`）与零计划运行（`NoPlannedTrades`）单独标识。基准采用同期、同初始资金、同一 `fee_profile_version` 的买入持有（`compute_buy_and_hold_benchmark`）；`SampleLimitations` 固定输出交易组数量、歧义成交数（`ambiguous_fill_count`）、`O → L → H → C` 路径假设、整笔成交假设、费用场景假设、隐藏模式未变换价格水平、期末未平仓按最后收盘估值及除权日分红入账假设。
 
 Sharpe、Sortino、年化波动列为后续分析；实现时明确收益频率、无风险利率、年化系数和缺失处理。美股交易日和加密全年交易不共享未经说明的 252 日假设。
 

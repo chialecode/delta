@@ -4,13 +4,14 @@
 
 | 已有路径 | 责任 |
 | --- | --- |
-| 根 Markdown（`README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`LESSONS.md`、`SECURITY.md`、`DESIGN.md`、`CLAUDE.md`） | 产品入口、开发/审核/安全/设计入口与开发教训 |
+| 根 Markdown（`README.md`、`README.en.md`、`CHANGELOG.md`、`AGENTS.md`、`CONTRIBUTING.md`、`REVIEW.md`、`LESSONS.md`、`SECURITY.md`、`DESIGN.md`、`CLAUDE.md`） | 中英双语产品入口、更新日志、开发/审核/安全/设计入口与开发教训 |
+| `docs/guides`、`docs/reference`、`docs/assets` | 用户与运维上手指南、CLI 与打包参考及经无头管线导出的双主题工作台静态图 |
 | `docs/requirements` | 稳定 FR/NFR 需求正本（全部 65 项编号保持不变） |
 | `docs/design` | 当前 NSH 外壳与平台架构（`system-architecture.md`）、交互与托盘（`interaction-and-workflows.md`），以及 6 份后续重建业务设计草案（`draft`） |
 | `docs/engineering` | 技术选型（`technology-selection.md`）、实施路线和 33 项 AC 定义（`delivery-plan.md`） |
-| `docs/governance` | 文档权威与登记（`document-registry.json`） |
+| `docs/governance` | 文档权威与 Gen-2 自动化治理政策（`documentation-policy.md`；原手工登记表已退役至 Git 历史） |
 | `docs/dev-rules`、`docs/design-rules`、`docs/product-rules` | 工程、UI、产品与本地参考约束 |
-| `docs/decisions` | 已确认决定（D-01～D-43）、ADR-0001～0004、上游事项台账（含 `OSS-13`～`OSS-17`） |
+| `docs/decisions` | 已确认决定（D-01～D-44）、ADR-0001～0004、上游事项台账（含 `OSS-13`～`OSS-17`） |
 | `docs/delivery`、`docs/evidence`、`docs/templates` | 需求追踪（`traceability.json`）与当前 M3 用例清单（`m3-stage-cases.json`）、带日期的 PoC 证据与历史阶段报告、模板 |
 | `scripts`、`.github`、`.githooks` | 本地 `pre-push` 门禁（`.githooks/pre-push`，跑 `quick_gate.py --base origin/main`）、文档门禁（`check_docs.py`）、构建期逐包许可收集与回归（`collect_third_party_licenses.py`、`test_collect_third_party_licenses.py`）、CI/Release Build Check/分支保护配置 |
 
@@ -23,7 +24,7 @@
 | `crates/delta-cli` | 二进制 `delta-cli`：纯 Rust 命令行与验证入口，提供 `kline`（`kline_cmd.rs`：`download`、`update`、`list`、`read`、`delete`、`symbols`，复用 `delta_app::market_data`），并保留 `credential`、`control`、`install-dev`、`package-build`（NSIS `setup.exe`）、`package-portable-build`（迁移诊断）、`installer-build`、`release-keygen`、`release-build`、`release-verify`、`release-rehearse` 与 `verify-stage --stage M3`；`installer/delta.nsi` 为 NSIS 3.13 按用户安装器模板（D-39 / D-40）；`verify_common.rs` 与 `verify_m3.rs` 负责源码指纹、静音门禁与测试身份安装/更新/NSH `--ui-smoke` 验证 |
 | `THIRD-PARTY-NOTICES.txt` | 由 `python scripts/collect_third_party_licenses.py --write` 基于当前 3-crate `Cargo.lock` 生成的第三方开源通知清单，涵盖 `nsh`/`nsh-longbridge`（Apache-2.0）、全部宽松许可依赖（含 D-43 新增白名单 `Apache-2.0 WITH LLVM-exception` 与 `CDLA-Permissive-2.0`）与 NSIS 3.13 `zlib/libpng` 许可声明 |
 | `tests/fixtures` | 当前仅保留 `tests/fixtures/release/v0.1.1/`（`latest.json`、`delta-setup-0.1.1-x64.exe.sig`）作为内置公钥签名兼容离线回归夹具（对应历史 GitHub Release 与标签已按 [D-41](../decisions/confirmed-decisions.md#d-41) 移除）及来源说明 `PROVENANCE.md`；前期业务夹具随 D-43 移出当前树，归档于 Git 历史 |
-| `scripts/` | 标准库 Python 工具：`check_docs.py`（文档门禁）、`collect_third_party_licenses.py`（许可收集）、`generate_icon.py`（图标生成）、`clean_artifacts.py`（构建产物清理，见 [构建产物](local-files-and-references.md#build-artifacts)）、`quick_gate.py`（日常快速门禁，见 [两级门禁](quality-gates.md#gate-tiers)）、`deps.py`（依赖盘点与漏洞审计，D-35，例外见 `deps-exceptions.json`）、`fetch_nsis.py`（固定版本 NSIS 3.13 下载与校验）、`release.py`（每周 `Release Build Check` 版本计划与签名产物打包，`test_release.py`） |
+| `scripts/` | 标准库 Python 工具：`check_docs.py`（文档门禁）、`collect_third_party_licenses.py`（许可收集）、`generate_icon.py`（图标生成）、`capture_docs_shots.py`（无头 NSH 几何断言与双主题截图导出/校验）、`clean_artifacts.py`（构建产物清理，见 [构建产物](local-files-and-references.md#build-artifacts)）、`quick_gate.py`（日常快速门禁，见 [两级门禁](quality-gates.md#gate-tiers)）、`deps.py`（依赖盘点与漏洞审计，D-35，例外见 `deps-exceptions.json`）、`fetch_nsis.py`（固定版本 NSIS 3.13 下载与校验）、`release.py`（每周 `Release Build Check` 版本计划与签名产物打包，`test_release.py`） |
 | `.local`、`target`、`dist` | 忽略的隔离测试数据、历史备份 bundle 与构建产物；`dist/` 只放每个身份最新的安装包 |
 
 实施阶段只创建当前有实际消费者的 crate 与模块；后续重建金融数据、账本、图表、训练与 AI 能力时再按需引入对应模块或 crate。前期 `delta-core`、`delta-data`、`delta-model` 与 `m{1,2,4,5}-stage-cases.json` 已按 D-43 移出当前树，可通过 Git 历史回看。

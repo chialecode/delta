@@ -18,6 +18,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 def _git(cwd: Path, *args: str) -> str:
     env = dict(os.environ)
+    for var in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ):
+        env.pop(var, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "never"
     env["GIT_AUTHOR_NAME"] = "Test"

@@ -28,7 +28,7 @@
 | 流程、提 PR、审查、合并、与用户交流、依赖与每周维护 | [开发流程](docs/dev-rules/development-workflow.md)、[Git 规则](docs/dev-rules/git-workflow.md)、[REVIEW](REVIEW.md) |
 | 功能、范围、优先级 | [产品原则](docs/product-rules/core-product-principles.md)、[需求](docs/requirements/product-requirements.md)、[路线与验收](docs/engineering/delivery-plan.md) |
 | 本地未跟踪文件或参考 | [本地资料](docs/dev-rules/local-files-and-references.md) |
-| 文档增删、决策、归档 | [文档治理](docs/governance/documentation-policy.md)、[登记表](docs/governance/document-registry.json) |
+| 文档增删、决策、归档 | [文档治理](docs/governance/documentation-policy.md)、[质量门禁](docs/dev-rules/quality-gates.md) |
 | 依赖、目录、架构、接口、上游风险 | [仓库地图](docs/dev-rules/repo-map.md)、[开源与架构规则](docs/dev-rules/architecture-and-open-source.md)、[技术选型](docs/engineering/technology-selection.md)、[上游事项台账](docs/decisions/open-questions.md) |
 | 账本、估值、导入、公司行动、数据源 | [数据模型](docs/design/data-model.md)、[金融规则](docs/design/financial-engine.md) |
 | 数据库、迁移、凭据、备份、日志、安装与更新 | [数据安全规则](docs/dev-rules/data-and-security.md)、[系统架构](docs/design/system-architecture.md) |

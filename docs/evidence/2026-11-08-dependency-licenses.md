@@ -1,6 +1,6 @@
 # M1–M2 锁文件依赖许可盘点
 
-日期：2026-11-08；执行：Agent B；唯一计划：M2 v1.0。原始命令为 `cargo metadata --locked --format-version 1`，metadata 与 stderr 保存在忽略目录 `.local/reports/m2/`。可公开的逐包清单、表达式、许可分支、许可文件哈希和来源仓库见 [JSON 清单](2026-11-08-dependency-licenses.json)，随安装包与便携包分发的第三方通知正文见仓库根 [THIRD-PARTY-NOTICES.txt](../../THIRD-PARTY-NOTICES.txt)。
+日期：2026-11-08；执行：Agent B；唯一计划：M2 v1.0。原始命令为 `cargo metadata --locked --format-version 1`，metadata 与 stderr 保存在忽略目录 `.local/reports/m2/`。可公开的逐包清单、表达式、许可分支、许可文件哈希和来源仓库已按 [文档治理政策](../governance/documentation-policy.md) 归档至 Git 历史（JSON 清单，固定提交 `历史版本`），当前 NSH 底座随安装包分发的第三方通知正文见仓库根 [THIRD-PARTY-NOTICES.txt](../../THIRD-PARTY-NOTICES.txt)。
 
 ## 1. 实际范围与结果
 
