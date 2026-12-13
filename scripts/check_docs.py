@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -672,6 +673,134 @@ def _check_bilingual_readme_parity(root: Path, documents: dict[str, str], errors
                     )
 
 
+def _is_scannable_text_rel(rel: str) -> bool:
+    """Return whether a repository-relative POSIX path should be scanned as UTF-8 text."""
+    parts = rel.split("/")
+    if any(part in EXCLUDED for part in parts):
+        return False
+    filename = parts[-1]
+    suffix = Path(filename).suffix.lower()
+    return (
+        suffix == ".md"
+        or suffix in SCANNED_SUFFIXES
+        or filename in TEXT_FILENAMES
+        or parts[0] in TEXT_DIRS
+    )
+
+
+def _scan_git_index(
+    root: Path,
+    wt_seen_paths: set[str],
+    wt_scanned_bytes: dict[str, bytes],
+    scan_hygiene,
+    errors: list[str],
+) -> None:
+    """Scan staged Git Index entries using `git ls-files --stage -z` + one `git cat-file --batch`."""
+    if not (root / ".git").exists():
+        return
+    git_exe = shutil.which("git")
+    if not git_exe:
+        return
+
+    cflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    git_env = _clean_git_env()
+    try:
+        ls_proc = subprocess.run(
+            [git_exe, "-C", str(root), "ls-files", "--stage", "-z"],
+            capture_output=True,
+            env=git_env,
+            creationflags=cflags,
+            check=False,
+        )
+    except OSError:
+        return
+    if ls_proc.returncode != 0 or not ls_proc.stdout:
+        return
+
+    staged_blobs: list[tuple[str, str]] = []
+    for entry in ls_proc.stdout.split(b"\x00"):
+        if not entry or b"\t" not in entry:
+            continue
+        meta_raw, path_raw = entry.split(b"\t", 1)
+        meta_parts = meta_raw.decode("ascii", errors="replace").split()
+        if len(meta_parts) < 3:
+            continue
+        mode, oid = meta_parts[0], meta_parts[1]
+        if mode == "160000":
+            continue
+        rel = path_raw.decode("utf-8", errors="replace")
+        parts = rel.split("/")
+        if any(part in EXCLUDED for part in parts):
+            continue
+        if rel not in wt_seen_paths:
+            for pattern in FORBIDDEN_FILE_PATTERNS:
+                if pattern.search(rel):
+                    errors.append(
+                        f"[git-index] {rel}: forbidden sensitive or database file in repository"
+                    )
+        if mode == "120000" or rel == "scripts/check_docs.py" or not _is_scannable_text_rel(rel):
+            continue
+        staged_blobs.append((oid, rel))
+
+    if not staged_blobs:
+        return
+
+    unique_oids = list(dict.fromkeys(oid for oid, _ in staged_blobs))
+    batch_input = ("\n".join(unique_oids) + "\n").encode("ascii")
+    try:
+        cat_proc = subprocess.run(
+            [git_exe, "-C", str(root), "cat-file", "--batch"],
+            input=batch_input,
+            capture_output=True,
+            env=git_env,
+            creationflags=cflags,
+            check=False,
+        )
+    except OSError:
+        return
+    if cat_proc.returncode != 0:
+        return
+
+    buf = cat_proc.stdout
+    pos = 0
+    blobs_by_oid: dict[str, bytes] = {}
+    for _ in unique_oids:
+        nl = buf.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = buf[pos:nl].decode("ascii", errors="replace").split()
+        pos = nl + 1
+        if len(header) >= 2 and header[1] == "missing":
+            continue
+        if len(header) < 3:
+            break
+        obj_oid, obj_type, size_str = header[0], header[1], header[2]
+        try:
+            size = int(size_str)
+        except ValueError:
+            break
+        payload = buf[pos : pos + size]
+        pos += size
+        if pos < len(buf) and buf[pos : pos + 1] == b"\n":
+            pos += 1
+        if obj_type == "blob":
+            blobs_by_oid[obj_oid] = payload
+
+    for oid, rel in staged_blobs:
+        staged_bytes = blobs_by_oid.get(oid)
+        if staged_bytes is None:
+            continue
+        if wt_scanned_bytes.get(rel) == staged_bytes:
+            continue
+        index_label = f"[git-index] {rel}"
+        try:
+            raw = staged_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            errors.append(f"{index_label}: invalid UTF-8 encoding")
+            raw = staged_bytes.decode("utf-8", errors="replace")
+        scan_hygiene(index_label, raw)
+
+
 def check(root: Path, *, ref_dir_override: str | None = None) -> tuple[list[str], int, int]:
     root = root.resolve()
     errors: list[str] = []
@@ -738,11 +867,14 @@ def check(root: Path, *, ref_dir_override: str | None = None) -> tuple[list[str]
 
     # Single repository walk: collect Markdown documents and run file/secret/path hygiene once.
     documents: dict[str, str] = {}
+    wt_seen_paths: set[str] = set()
+    wt_scanned_bytes: dict[str, bytes] = {}
     for directory, children, files in os.walk(root, followlinks=False):
         children[:] = [name for name in children if name not in EXCLUDED]
         for filename in files:
             path = Path(directory) / filename
             rel = path.relative_to(root).as_posix()
+            wt_seen_paths.add(rel)
             for pattern in FORBIDDEN_FILE_PATTERNS:
                 if pattern.search(rel):
                     errors.append(f"{rel}: forbidden sensitive or database file in repository")
@@ -772,6 +904,7 @@ def check(root: Path, *, ref_dir_override: str | None = None) -> tuple[list[str]
             except OSError as exc:
                 errors.append(f"{rel}: unreadable file: {exc}")
                 continue
+            wt_scanned_bytes[rel] = raw_bytes
             try:
                 raw = raw_bytes.decode("utf-8-sig")
             except UnicodeDecodeError:
@@ -780,6 +913,10 @@ def check(root: Path, *, ref_dir_override: str | None = None) -> tuple[list[str]
             if is_md:
                 documents[rel] = raw
             scan_hygiene(rel, raw)
+
+    # Dual-snapshot Git Index scan: catch staged-only leaks (staged via `git add` then reverted
+    # or deleted from working tree) using a single batched `git cat-file --batch` call.
+    _scan_git_index(root, wt_seen_paths, wt_scanned_bytes, scan_hygiene, errors)
 
     # Gen-2 automated governance: enforce required root/docs files and allowed docs/ subdirs
     # instead of manual document-registry.json bookkeeping.

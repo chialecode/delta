@@ -279,6 +279,37 @@ pub fn embedded_release_public_key() -> Option<VerifyingKey> {
     parse_public_key(key).ok()
 }
 
+/// Verify byte-for-byte parity between the compiled-in `RELEASE_KEY_JSON` and a repository
+/// public-key file (such as `release-keys/release-signing-key.json`), and confirm the Ed25519
+/// key decodes cleanly. Prevents silent key-rotation drift between source and repo metadata.
+pub fn verify_public_key_parity(
+    embedded_json: &str,
+    repo_key_bytes: &[u8],
+) -> Result<VerifyingKey, UpdateError> {
+    if embedded_json.as_bytes() != repo_key_bytes {
+        return Err(UpdateError::NotConfigured(
+            "compiled-in release public key does not match repository release-keys file byte-for-byte"
+                .into(),
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(repo_key_bytes)
+        .map_err(|e| UpdateError::NotConfigured(format!("invalid release key JSON: {e}")))?;
+    if value["schema_version"].as_u64() != Some(1) {
+        return Err(UpdateError::NotConfigured(
+            "release key JSON schema_version must be 1".into(),
+        ));
+    }
+    if value["algorithm"].as_str() != Some("ed25519") {
+        return Err(UpdateError::NotConfigured(
+            "release key JSON algorithm must be ed25519".into(),
+        ));
+    }
+    let key_hex = value["public_key_hex"].as_str().ok_or_else(|| {
+        UpdateError::NotConfigured("release key JSON missing public_key_hex".into())
+    })?;
+    parse_public_key(key_hex)
+}
+
 #[derive(Debug, Clone)]
 pub struct UpdatePolicy {
     pub identity: InstallIdentity,
@@ -1100,6 +1131,57 @@ fn serve_loopback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UpdatePublicKeyParity: compiled-in Ed25519 public key (`RELEASE_KEY_JSON`) must match both
+    /// `release-keys/release-signing-key.json` and `crates/delta-app/src/release-signing-key.json`
+    /// byte-for-byte and parse to the exact same Ed25519 `VerifyingKey`.
+    #[test]
+    fn update_public_key_parity_matches_repo_release_keys_file() {
+        let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo_root = crate_root
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root");
+        let repo_key_path = repo_root
+            .join("release-keys")
+            .join("release-signing-key.json");
+        let crate_key_path = crate_root.join("src").join("release-signing-key.json");
+
+        let repo_bytes = fs::read(&repo_key_path).unwrap_or_else(|e| {
+            panic!(
+                "missing repo public key file {}: {e}",
+                repo_key_path.display()
+            )
+        });
+        let crate_bytes = fs::read(&crate_key_path).unwrap_or_else(|e| {
+            panic!(
+                "missing crate public key file {}: {e}",
+                crate_key_path.display()
+            )
+        });
+
+        // Both files must use LF endings without BOM and match compiled-in bytes identically.
+        assert!(
+            !repo_bytes.contains(&b'\r'),
+            "release-keys file must use LF"
+        );
+        assert_eq!(repo_bytes, crate_bytes);
+        let parsed = verify_public_key_parity(RELEASE_KEY_JSON, &repo_bytes).expect(
+            "compiled-in key must match release-keys/release-signing-key.json byte-for-byte",
+        );
+        let embedded = embedded_release_public_key().expect("embedded key must parse");
+        assert_eq!(parsed.to_bytes(), embedded.to_bytes());
+
+        // Single-byte mutation in repo key file must immediately fail parity.
+        let mut tampered = repo_bytes;
+        let idx = tampered
+            .iter()
+            .position(|&b| b == b'1')
+            .expect("hex digit in key file");
+        tampered[idx] = b'2';
+        let err = verify_public_key_parity(RELEASE_KEY_JSON, &tampered).unwrap_err();
+        assert_eq!(err.code(), "UPDATE_NOT_CONFIGURED");
+    }
 
     /// D-35 / M5-W08: the published v0.1.1 `latest.json` and detached signature (copied verbatim
     /// from the GitHub release) must still verify with the embedded release key after the

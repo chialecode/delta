@@ -443,6 +443,33 @@ pub struct DetachedLaunch {
     pub broke_away_from_job: bool,
 }
 
+fn spawn_with_breakaway_fallback<F>(
+    program: &OsStr,
+    allow_in_job: bool,
+    mut try_spawn: F,
+) -> Result<DetachedLaunch, String>
+where
+    F: FnMut(bool) -> std::io::Result<u32>,
+{
+    match try_spawn(true) {
+        Ok(process_id) => Ok(DetachedLaunch {
+            process_id,
+            broke_away_from_job: cfg!(windows),
+        }),
+        Err(error) if error.raw_os_error() == Some(5) && !allow_in_job => Err(format!(
+            "cannot start {:?} outside the caller's job: {error}",
+            program
+        )),
+        Err(error) if error.raw_os_error() == Some(5) => try_spawn(false)
+            .map(|process_id| DetachedLaunch {
+                process_id,
+                broke_away_from_job: false,
+            })
+            .map_err(|e| format!("failed to start {:?}: {e}", program)),
+        Err(error) => Err(format!("failed to start {:?}: {error}", program)),
+    }
+}
+
 /// Start a detached process (installer or relaunched app) that survives the caller's
 /// kill-on-close job. Console windows are suppressed; GUI apps decide their own visibility.
 ///
@@ -484,24 +511,9 @@ where
         let _ = breakaway;
         cmd
     };
-    match build(true).spawn() {
-        Ok(child) => Ok(DetachedLaunch {
-            process_id: child.id(),
-            broke_away_from_job: cfg!(windows),
-        }),
-        Err(error) if error.raw_os_error() == Some(5) && !allow_in_job => Err(format!(
-            "cannot start {:?} outside the caller's job: {error}",
-            program
-        )),
-        Err(error) if error.raw_os_error() == Some(5) => build(false)
-            .spawn()
-            .map(|child| DetachedLaunch {
-                process_id: child.id(),
-                broke_away_from_job: false,
-            })
-            .map_err(|e| format!("failed to start {:?}: {e}", program)),
-        Err(error) => Err(format!("failed to start {:?}: {error}", program)),
-    }
+    spawn_with_breakaway_fallback(program, allow_in_job, |breakaway| {
+        build(breakaway).spawn().map(|child| child.id())
+    })
 }
 
 /// Whether the process `process_id` (or this process for `None`) belongs to any job object.
@@ -930,6 +942,59 @@ pub fn count_visible_windows_for_current_process() -> usize {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn spawn_detached_breakaway_fallback_handles_access_denied_5() {
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        const ERROR_FILE_NOT_FOUND: i32 = 2;
+
+        // 1. Breakaway succeeds on first attempt without retrying.
+        let mut calls = Vec::new();
+        let ok = spawn_with_breakaway_fallback(OsStr::new("delta.exe"), true, |breakaway| {
+            calls.push(breakaway);
+            Ok(4242)
+        })
+        .unwrap();
+        assert_eq!(calls, vec![true]);
+        assert_eq!(ok.process_id, 4242);
+        assert_eq!(ok.broke_away_from_job, cfg!(windows));
+
+        // 2. Restricted Job Object returns ERROR_ACCESS_DENIED (5): with allow_in_job=true,
+        //    automatically retries without CREATE_BREAKAWAY_FROM_JOB and reports broke_away=false.
+        let mut calls = Vec::new();
+        let fallback = spawn_with_breakaway_fallback(OsStr::new("delta.exe"), true, |breakaway| {
+            calls.push(breakaway);
+            if breakaway {
+                Err(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED))
+            } else {
+                Ok(5150)
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, vec![true, false]);
+        assert_eq!(fallback.process_id, 5150);
+        assert!(!fallback.broke_away_from_job);
+
+        // 3. ERROR_ACCESS_DENIED (5) with allow_in_job=false fails closed without in-job retry.
+        let mut calls = Vec::new();
+        let denied = spawn_with_breakaway_fallback(OsStr::new("delta.exe"), false, |breakaway| {
+            calls.push(breakaway);
+            Err(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED))
+        })
+        .unwrap_err();
+        assert_eq!(calls, vec![true]);
+        assert!(denied.contains("outside the caller's job"), "{denied}");
+
+        // 4. Non-access-denied OS errors never retry in-job.
+        let mut calls = Vec::new();
+        let missing = spawn_with_breakaway_fallback(OsStr::new("delta.exe"), true, |breakaway| {
+            calls.push(breakaway);
+            Err(std::io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND))
+        })
+        .unwrap_err();
+        assert_eq!(calls, vec![true]);
+        assert!(missing.contains("failed to start"), "{missing}");
+    }
 
     #[test]
     fn desktop_shell_arguments_follow_command_line_quoting() {

@@ -102,6 +102,7 @@ pub(crate) fn source_fingerprint(root: &Path) -> Result<String, ErrorEnvelope> {
             "scripts/test_deps.py",
             "LICENSE",
             "THIRD-PARTY-NOTICES.txt",
+            "release-keys/release-signing-key.json",
             "docs/delivery/m3-stage-cases.json",
             "scripts/generate_icon.py",
         ]

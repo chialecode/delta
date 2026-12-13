@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import threading
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -745,6 +746,105 @@ def render_third_party_notices(root: Path = ROOT, metadata: dict | None = None) 
     return "\n".join(lines) + "\n"
 
 
+def _extract_dep_names(table: dict) -> set[str]:
+    names: set[str] = set()
+    if not isinstance(table, dict):
+        return names
+    for dep_key, spec in table.items():
+        if isinstance(spec, dict) and isinstance(spec.get("package"), str) and spec["package"].strip():
+            names.add(spec["package"].strip())
+        else:
+            names.add(str(dep_key))
+    return names
+
+
+def workspace_direct_dependencies(root: Path = ROOT) -> set[str]:
+    """Return every third-party direct dependency declared in root and member Cargo.toml files."""
+    root_manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8-sig"))
+    workspace = root_manifest.get("workspace", {})
+    members = list(workspace.get("members", []))
+    member_names: set[str] = set()
+    deps: set[str] = set()
+
+    deps.update(_extract_dep_names(workspace.get("dependencies", {})))
+
+    for member in members:
+        member_toml = root / member / "Cargo.toml"
+        if not member_toml.is_file():
+            continue
+        pkg_data = tomllib.loads(member_toml.read_text(encoding="utf-8-sig"))
+        pkg_name = pkg_data.get("package", {}).get("name")
+        if isinstance(pkg_name, str) and pkg_name:
+            member_names.add(pkg_name)
+        for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+            deps.update(_extract_dep_names(pkg_data.get(section, {})))
+        targets = pkg_data.get("target", {})
+        if isinstance(targets, dict):
+            for target_cfg in targets.values():
+                if isinstance(target_cfg, dict):
+                    for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+                        deps.update(_extract_dep_names(target_cfg.get(section, {})))
+
+    return deps - member_names
+
+
+def audit_third_party_notices(
+    root: Path = ROOT,
+    notices_path: Path | None = None,
+    metadata: dict | None = None,
+) -> list[str]:
+    """Audit Cargo.toml / Cargo.lock <-> THIRD-PARTY-NOTICES.txt coverage, licenses, and byte drift."""
+    errors: list[str] = []
+    target_notices = notices_path if notices_path is not None else (root / "THIRD-PARTY-NOTICES.txt")
+    data = metadata if metadata is not None else load_locked_metadata(root)
+    workspace_ids = set(data.get("workspace_members", []))
+    resolved_third_party = [p for p in data.get("packages", []) if p.get("id") not in workspace_ids]
+    resolved_names = {p["name"] for p in resolved_third_party}
+
+    # 1. Verify Cargo.toml direct dependencies are 100% covered by Cargo.lock metadata.
+    if (root / "Cargo.toml").is_file():
+        declared_direct = workspace_direct_dependencies(root)
+        missing_from_lock = sorted(declared_direct - resolved_names)
+        if missing_from_lock:
+            errors.append(
+                "Cargo.toml direct dependencies missing from Cargo.lock metadata: "
+                + ", ".join(missing_from_lock)
+            )
+
+    # 2. Verify every locked third-party crate satisfies the permissive license allowlist.
+    for pkg in sorted(resolved_third_party, key=lambda p: (p["name"], p["version"])):
+        try:
+            _package_selected_branch(pkg)
+        except ValueError as exc:
+            errors.append(f"disallowed or undocumented license for {pkg['name']} v{pkg['version']}: {exc}")
+
+    # 3. Verify THIRD-PARTY-NOTICES.txt exists, uses LF, matches Cargo.lock digest & rendered notices.
+    if not target_notices.is_file():
+        errors.append(f"{target_notices.name} is missing")
+        return errors
+
+    actual_bytes = target_notices.read_bytes()
+    if b"\r" in actual_bytes:
+        errors.append(f"{target_notices.name} contains CRLF line endings")
+
+    if not errors:
+        rendered = render_third_party_notices(root, data)
+        expected_bytes = rendered.encode("utf-8")
+        lock_sha256 = hashlib.sha256(
+            (root / "Cargo.lock").read_bytes().replace(b"\r\n", b"\n")
+        ).hexdigest()
+        actual_text = actual_bytes.decode("utf-8", errors="replace")
+        if lock_sha256 not in actual_text:
+            errors.append(f"{target_notices.name} Cargo.lock SHA-256 drifted from current Cargo.lock")
+        if f"+ {len(resolved_third_party)} resolved third-party dependency packages" not in actual_text:
+            errors.append(
+                f"{target_notices.name} resolved package count drifted (expected {len(resolved_third_party)})"
+            )
+        if actual_bytes != expected_bytes:
+            errors.append(f"{target_notices.name} is out of date; run --write")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metadata", type=Path)
@@ -756,24 +856,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.write and args.check:
         parser.error("cannot combine --write and --check")
-    if args.write or args.check:
+    if args.write:
         metadata = json.loads(args.metadata.read_bytes()) if args.metadata else None
         rendered = render_third_party_notices(ROOT, metadata)
         expected_bytes = rendered.encode("utf-8")
-        if args.write:
-            args.notices.write_bytes(expected_bytes)
-            print(json.dumps({"status": "written", "path": args.notices.name, "bytes": len(expected_bytes)}))
-            return 0
-        if not args.notices.is_file():
-            print(json.dumps({"status": "failed", "error": "THIRD-PARTY-NOTICES.txt is missing"}))
+        args.notices.write_bytes(expected_bytes)
+        print(json.dumps({"status": "written", "path": args.notices.name, "bytes": len(expected_bytes)}))
+        return 0
+    if args.check:
+        metadata = json.loads(args.metadata.read_bytes()) if args.metadata else None
+        errors = audit_third_party_notices(ROOT, args.notices, metadata)
+        if errors:
+            print(json.dumps({"status": "failed", "error": "; ".join(errors), "errors": errors}))
             return 1
         actual_bytes = args.notices.read_bytes()
-        if b"\r" in actual_bytes:
-            print(json.dumps({"status": "failed", "error": "THIRD-PARTY-NOTICES.txt contains CRLF line endings"}))
-            return 1
-        if actual_bytes != expected_bytes:
-            print(json.dumps({"status": "failed", "error": "THIRD-PARTY-NOTICES.txt is out of date; run --write"}))
-            return 1
         print(json.dumps({"status": "passed", "path": args.notices.name, "bytes": len(actual_bytes)}))
         return 0
 

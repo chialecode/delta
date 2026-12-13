@@ -238,29 +238,103 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt;
 
-/// Resolve application data and documents paths according to S-11 (`D-26`):
-/// Priority for `data_dir`: `cli_data_dir` (`--data-dir`) > `DELTA_DATA_DIR` > `%LOCALAPPDATA%\<channel_dir>`.
-/// Validates writability of `data_dir` and refuses to fall back to `%LOCALAPPDATA%\delta` or `%TEMP%` on failure.
+/// Marker file placed next to the executable to enable portable mode (`<exe_dir>/data`),
+/// bypassing `%LOCALAPPDATA%` and system Documents per the 4-tier portable priority contract.
+pub const PORTABLE_MARKER_FILE: &str = ".delta-portable";
+
+fn is_regular_non_link_file(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Detect portable mode when a regular, non-symlink `.delta-portable` marker file sits next to
+/// the executable (`exe_dir`), returning `<exe_dir>/data`.
+pub fn detect_portable_data_root(exe_dir: &Path) -> Option<PathBuf> {
+    let marker = exe_dir.join(PORTABLE_MARKER_FILE);
+    is_regular_non_link_file(&marker).then(|| exe_dir.join("data"))
+}
+
+/// Resolve application data and documents paths according to S-11 (`D-26`) and the 4-tier
+/// portable priority contract:
+/// 1. Explicit CLI `--data-dir` (`cli_data_dir`)
+/// 2. Explicit `DELTA_DATA_DIR` environment variable
+/// 3. Portable marker `<exe_dir>/.delta-portable` -> `<exe_dir>/data` (bypassing `%LOCALAPPDATA%`)
+/// 4. System channel default (`%LOCALAPPDATA%\<channel_dir>`)
+///
+/// Validates writability separately via [`ensure_writable_data_dir`] and refuses to fall back to
+/// `%LOCALAPPDATA%\delta` or `%TEMP%` on failure.
 pub fn resolve_app_paths(
     channel_override: Option<BuildChannel>,
     cli_data_dir: Option<&Path>,
 ) -> Result<ResolvedAppPaths, PathResolutionError> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    resolve_app_paths_with_exe_dir(channel_override, cli_data_dir, exe_dir.as_deref())
+}
+
+/// Resolve application paths using an explicit `exe_dir` for `.delta-portable` marker detection.
+pub fn resolve_app_paths_with_exe_dir(
+    channel_override: Option<BuildChannel>,
+    cli_data_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+) -> Result<ResolvedAppPaths, PathResolutionError> {
+    let env_data_dir = std::env::var("DELTA_DATA_DIR").ok();
+    let env_documents_dir = std::env::var("DELTA_DOCUMENTS_DIR").ok();
+    let env_local_app_data = std::env::var("LOCALAPPDATA").ok();
+    resolve_app_paths_internal(
+        channel_override,
+        cli_data_dir,
+        exe_dir,
+        env_data_dir.as_deref(),
+        env_documents_dir.as_deref(),
+        env_local_app_data.as_deref(),
+    )
+}
+
+fn resolve_app_paths_internal(
+    channel_override: Option<BuildChannel>,
+    cli_data_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    env_data_dir: Option<&str>,
+    env_documents_dir: Option<&str>,
+    env_local_app_data: Option<&str>,
+) -> Result<ResolvedAppPaths, PathResolutionError> {
     let channel = channel_override.unwrap_or_else(BuildChannel::current);
+    let mut portable_root: Option<PathBuf> = None;
+
     let data_dir = if let Some(cli_p) = cli_data_dir {
         cli_p.to_path_buf()
-    } else if let Ok(env_p) = std::env::var("DELTA_DATA_DIR") {
-        let trimmed = env_p.trim();
-        if !trimmed.is_empty() {
-            PathBuf::from(trimmed)
-        } else {
-            default_channel_data_dir(channel)?
-        }
+    } else if let Some(trimmed) = env_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        PathBuf::from(trimmed)
+    } else if let Some(p_root) = exe_dir.and_then(detect_portable_data_root) {
+        portable_root = Some(p_root.clone());
+        p_root
     } else {
-        default_channel_data_dir(channel)?
+        default_channel_data_dir_from_env(channel, env_local_app_data)?
     };
 
-    let docs_root = resolve_user_documents_root()?;
-    let documents_dir = docs_root.join(identity_dir_name(channel));
+    let documents_dir =
+        if let Some(trimmed) = env_documents_dir.map(str::trim).filter(|s| !s.is_empty()) {
+            PathBuf::from(trimmed).join(identity_dir_name(channel))
+        } else if let Some(p_root) = portable_root {
+            p_root.join("documents")
+        } else {
+            system_documents_root()?.join(identity_dir_name(channel))
+        };
     let default_export_dir = documents_dir.join("exports");
     let default_backup_dir = documents_dir.join("backups");
 
@@ -285,15 +359,18 @@ fn identity_dir_name(channel: BuildChannel) -> &'static str {
     }
 }
 
-fn default_channel_data_dir(channel: BuildChannel) -> Result<PathBuf, PathResolutionError> {
-    let local_app_data = std::env::var("LOCALAPPDATA")
-        .map_err(|_| PathResolutionError::MissingBaseFolder("LOCALAPPDATA".to_string()))?;
-    if local_app_data.trim().is_empty() {
+fn default_channel_data_dir_from_env(
+    channel: BuildChannel,
+    local_app_data: Option<&str>,
+) -> Result<PathBuf, PathResolutionError> {
+    let local = local_app_data
+        .ok_or_else(|| PathResolutionError::MissingBaseFolder("LOCALAPPDATA".to_string()))?;
+    if local.trim().is_empty() {
         return Err(PathResolutionError::MissingBaseFolder(
             "LOCALAPPDATA is empty".to_string(),
         ));
     }
-    Ok(PathBuf::from(local_app_data).join(identity_dir_name(channel)))
+    Ok(PathBuf::from(local).join(identity_dir_name(channel)))
 }
 
 /// Ensure `data_dir` is a writable directory; if it is a file or cannot be created/written,
@@ -434,5 +511,95 @@ mod tests {
             "unexpected leftover probe files: {leftover:?}"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portable_marker_follows_four_tier_priority_and_bypasses_localappdata() {
+        let base = std::env::var_os("DELTA_TEST_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("delta_portable_test_{}", uuid::Uuid::new_v4()));
+        let exe_dir = base.join("app_portable");
+        let cli_dir = base.join("cli_override");
+        let env_dir = base.join("env_override");
+        let docs_dir = base.join("custom_docs");
+        let local_app_data = base.join("fake_localappdata");
+        fs::create_dir_all(&exe_dir).unwrap();
+
+        let marker = exe_dir.join(PORTABLE_MARKER_FILE);
+        assert!(detect_portable_data_root(&exe_dir).is_none());
+
+        // Tier 4: without `.delta-portable`, resolves under %LOCALAPPDATA%\<channel>.
+        let t4 = resolve_app_paths_internal(
+            Some(BuildChannel::Dev),
+            None,
+            Some(&exe_dir),
+            None,
+            Some(docs_dir.to_str().unwrap()),
+            Some(local_app_data.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(t4.data_dir, local_app_data.join("delta-dev"));
+        assert_eq!(t4.documents_dir, docs_dir.join("delta-dev"));
+
+        // A directory named `.delta-portable` must NOT activate portable mode (regular file only).
+        fs::create_dir(&marker).unwrap();
+        assert!(detect_portable_data_root(&exe_dir).is_none());
+        fs::remove_dir(&marker).unwrap();
+
+        // Tier 3: regular `.delta-portable` file activates `<exe_dir>/data` & `<exe_dir>/data/documents`,
+        // completely bypassing `%LOCALAPPDATA%` even when LOCALAPPDATA is absent.
+        fs::write(&marker, b"").unwrap();
+        assert_eq!(
+            detect_portable_data_root(&exe_dir),
+            Some(exe_dir.join("data"))
+        );
+        let t3 = resolve_app_paths_internal(
+            Some(BuildChannel::Dev),
+            None,
+            Some(&exe_dir),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(t3.data_dir, exe_dir.join("data"));
+        assert_eq!(t3.documents_dir, exe_dir.join("data").join("documents"));
+        assert_eq!(
+            t3.default_backup_dir,
+            exe_dir.join("data").join("documents").join("backups")
+        );
+        assert_eq!(
+            t3.default_export_dir,
+            exe_dir.join("data").join("documents").join("exports")
+        );
+        assert!(ensure_channel_data_isolation(&t3.data_dir, BuildChannel::Dev).is_ok());
+
+        // Tier 2: explicit DELTA_DATA_DIR overrides `.delta-portable`.
+        let t2 = resolve_app_paths_internal(
+            Some(BuildChannel::Dev),
+            None,
+            Some(&exe_dir),
+            Some(env_dir.to_str().unwrap()),
+            Some(docs_dir.to_str().unwrap()),
+            Some(local_app_data.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(t2.data_dir, env_dir);
+        assert_eq!(t2.documents_dir, docs_dir.join("delta-dev"));
+
+        // Tier 1: explicit CLI `--data-dir` overrides DELTA_DATA_DIR and `.delta-portable`.
+        let t1 = resolve_app_paths_internal(
+            Some(BuildChannel::Dev),
+            Some(&cli_dir),
+            Some(&exe_dir),
+            Some(env_dir.to_str().unwrap()),
+            Some(docs_dir.to_str().unwrap()),
+            Some(local_app_data.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(t1.data_dir, cli_dir);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

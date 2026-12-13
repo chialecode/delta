@@ -480,6 +480,106 @@ class CheckDocsTests(unittest.TestCase):
             errors, _, _ = check_docs.check(root)
             self.assertTrue(any("missing '(zh-CN)' marker" in e for e in errors), errors)
 
+    def test_git_index_dual_snapshot_catches_staged_only_leaks_in_single_batch(self):
+        git_exe = shutil.which("git")
+        if not git_exe:
+            self.skipTest("git executable not available")
+        with tempfile.TemporaryDirectory(prefix="delta-script-test-") as tmp:
+            workspace = Path(tmp)
+            root = workspace / "fixture-repo"
+            root.mkdir()
+            ((workspace / "zeta-quill") / ".git").mkdir(parents=True)
+            _build_minimal_repo(root)
+
+            cflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            git_env = check_docs._clean_git_env()
+
+            def run_git(*args: str) -> None:
+                subprocess.run(
+                    [git_exe, "-C", str(root), *args],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=git_env,
+                    check=True,
+                    creationflags=cflags,
+                )
+
+            run_git("init", "-b", "main")
+            run_git("config", "core.autocrlf", "false")
+            run_git("config", "user.name", "Fixture Tester")
+            run_git("config", "user.email", "tester@example.invalid")
+            run_git("add", ".")
+            run_git("commit", "-m", "init")
+
+            # Stage 4 distinct leaks into the Git Index, then clean/delete them in the working tree
+            # so ONLY the staged index snapshot contains the violations.
+            design_path = root / "docs" / "design" / "design.md"
+            original_design = design_path.read_text(encoding="utf-8")
+            fake_drive = "C" + ":\\" + "local_dir\\staged_only.txt"
+            design_path.write_text(
+                original_design + f"\nPath: {fake_drive}\n", encoding="utf-8", newline="\n"
+            )
+            run_git("add", "docs/design/design.md")
+            design_path.write_text(original_design, encoding="utf-8", newline="\n")
+
+            notes_path = root / "notes.txt"
+            synthetic_sample = "ghp" + "_" + "B" * 24
+            notes_path.write_text(f"sample {synthetic_sample}\n", encoding="utf-8", newline="\n")
+            run_git("add", "notes.txt")
+            notes_path.unlink()
+
+            sibling_path = root / "docs" / "design" / "staged_sibling.md"
+            sibling_path.write_text("# Note\n\nBorrowed from zeta-quill.\n", encoding="utf-8", newline="\n")
+            run_git("add", "docs/design/staged_sibling.md")
+            sibling_path.write_text("# Note\n\nClean working copy.\n", encoding="utf-8", newline="\n")
+
+            env_file = root / ".env.local"
+            env_file.write_text("SAMPLE_VAR=1\n", encoding="utf-8", newline="\n")
+            run_git("add", ".env.local")
+            env_file.unlink()
+
+            real_run = check_docs.subprocess.run
+            git_invocations: list[list[str]] = []
+
+            def spy_run(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and cmd and "git" in str(cmd[0]).lower():
+                    git_invocations.append([str(c) for c in cmd])
+                return real_run(cmd, *args, **kwargs)
+
+            env = {k: v for k, v in os.environ.items() if k != "DELTA_REFERENCE_DIR"}
+            with (
+                unittest.mock.patch.dict(os.environ, env, clear=True),
+                unittest.mock.patch.object(check_docs.subprocess, "run", side_effect=spy_run),
+            ):
+                errors, _, _ = check_docs.check(root)
+
+            self.assertTrue(
+                any("[git-index] docs/design/design.md: machine-specific absolute path" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any("[git-index] notes.txt: forbidden GitHub token" in e for e in errors),
+                errors,
+            )
+            self.assertTrue(
+                any(
+                    "[git-index] docs/design/staged_sibling.md: contains forbidden reference or sibling repository name (zeta-quill)"
+                    in e
+                    for e in errors
+                ),
+                errors,
+            )
+            self.assertTrue(
+                any("[git-index] .env.local: forbidden sensitive or database file" in e for e in errors),
+                errors,
+            )
+            cat_file_calls = [cmd for cmd in git_invocations if "cat-file" in cmd]
+            show_calls = [cmd for cmd in git_invocations if "show" in cmd]
+            self.assertEqual(len(cat_file_calls), 1, f"expected single batched cat-file call: {git_invocations}")
+            self.assertEqual(show_calls, [], f"per-file git show is forbidden: {git_invocations}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -269,6 +269,76 @@ class LicenseAuditTests(unittest.TestCase):
             self.assertTrue(collected.is_file())
             self.assertTrue(licenses.matches(collected.read_bytes(), "Apache-2.0 WITH LLVM-exception"))
 
+    def test_cargo_manifest_lock_and_third_party_notices_coverage_and_drift_audit(self):
+        with tempfile.TemporaryDirectory(prefix="delta-license-drift-") as directory:
+            root = Path(directory)
+            (root / "crates" / "sample-app").mkdir(parents=True)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/sample-app"]\n\n'
+                '[workspace.dependencies]\nserde = "1.0"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (root / "crates" / "sample-app" / "Cargo.toml").write_text(
+                '[package]\nname = "sample-app"\nversion = "0.1.0"\n\n'
+                '[dependencies]\nserde = { workspace = true }\n'
+                'alias_dep = { package = "reqwest", version = "0.13" }\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (root / "Cargo.lock").write_text("# lock v1\n", encoding="utf-8", newline="\n")
+
+            metadata = {
+                "workspace_members": ["sample-app 0.1.0"],
+                "packages": [
+                    {"id": "sample-app 0.1.0", "name": "sample-app", "version": "0.1.0", "license": "MIT"},
+                    {"id": "serde 1.0.229", "name": "serde", "version": "1.0.229", "license": "MIT OR Apache-2.0"},
+                    {"id": "reqwest 0.13.5", "name": "reqwest", "version": "0.13.5", "license": "MIT OR Apache-2.0"},
+                ],
+            }
+            notices = root / "THIRD-PARTY-NOTICES.txt"
+            rendered = licenses.render_third_party_notices(root, metadata)
+            notices.write_bytes(rendered.encode("utf-8"))
+
+            # Clean baseline passes 100%.
+            self.assertEqual(licenses.workspace_direct_dependencies(root), {"serde", "reqwest"})
+            self.assertEqual(licenses.audit_third_party_notices(root, notices, metadata), [])
+
+            # 1. Removing a dependency entry from THIRD-PARTY-NOTICES.txt triggers drift failure.
+            tampered = rendered.replace("- `reqwest` v0.13.5 (MIT OR Apache-2.0, MIT selected)\n", "")
+            notices.write_bytes(tampered.encode("utf-8"))
+            drift_errors = licenses.audit_third_party_notices(root, notices, metadata)
+            self.assertTrue(any("out of date" in e for e in drift_errors), drift_errors)
+
+            # 2. Mutating Cargo.lock without regenerating THIRD-PARTY-NOTICES.txt flags SHA-256 drift.
+            notices.write_bytes(rendered.encode("utf-8"))
+            (root / "Cargo.lock").write_text("# lock v2 mutated\n", encoding="utf-8", newline="\n")
+            lock_errors = licenses.audit_third_party_notices(root, notices, metadata)
+            self.assertTrue(any("Cargo.lock SHA-256 drifted" in e for e in lock_errors), lock_errors)
+
+            # 3. Direct Cargo.toml dependency missing from Cargo.lock metadata fails coverage check.
+            (root / "Cargo.lock").write_text("# lock v1\n", encoding="utf-8", newline="\n")
+            incomplete_meta = {
+                "workspace_members": ["sample-app 0.1.0"],
+                "packages": [
+                    {"id": "sample-app 0.1.0", "name": "sample-app", "version": "0.1.0", "license": "MIT"},
+                    {"id": "serde 1.0.229", "name": "serde", "version": "1.0.229", "license": "MIT OR Apache-2.0"},
+                ],
+            }
+            cov_errors = licenses.audit_third_party_notices(root, notices, incomplete_meta)
+            self.assertTrue(any("reqwest" in e and "missing from Cargo.lock" in e for e in cov_errors), cov_errors)
+
+            # 4. Forbidden copyleft license in locked metadata fails audit.
+            gpl_meta = {
+                "workspace_members": ["sample-app 0.1.0"],
+                "packages": [
+                    *metadata["packages"],
+                    {"id": "bad 1.0.0", "name": "bad", "version": "1.0.0", "license": "GPL-3.0-only"},
+                ],
+            }
+            lic_errors = licenses.audit_third_party_notices(root, notices, gpl_meta)
+            self.assertTrue(any("disallowed or undocumented license" in e for e in lic_errors), lic_errors)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,8 @@ pub(crate) struct InstallerArtifact {
     pub git_branch: Option<String>,
     #[serde(default)]
     pub git_commit: Option<String>,
+    #[serde(default)]
+    pub git_dirty: Option<bool>,
     pub nsis: String,
     pub built_at: String,
     pub binary_imports: Value,
@@ -220,6 +222,124 @@ pub(crate) fn git_head_info(root: &Path) -> (Option<String>, Option<String>) {
     (branch, commit)
 }
 
+/// Returns whether the Git worktree at `root` has uncommitted changes (`git status --porcelain`).
+pub(crate) fn git_worktree_dirty(root: &Path) -> Option<bool> {
+    let result = run_quiet_command(
+        OsStr::new("git"),
+        ["status", "--porcelain"],
+        Some(root),
+        &BTreeMap::new(),
+    )
+    .ok()?;
+    if result.status_code != Some(0) || result.timed_out {
+        return None;
+    }
+    Some(!result.stdout.trim().is_empty())
+}
+
+/// Strip NSIS comments (`;`, `#`, `/* ... */`) from `source` and verify that every `Function`,
+/// `Section`, or `!macro` block using `FileRead*` invokes `ClearErrors` afterwards before closing
+/// so EOF from `FileRead` cannot leave the NSIS error flag poisoned for subsequent instructions.
+pub(crate) fn validate_nsis_fileread_clear_errors(source: &str) -> Result<(), String> {
+    let mut in_block_comment = false;
+    let mut current_block: Option<String> = None;
+    let mut pending_fileread_line: Option<usize> = None;
+
+    let strip_comments = |line: &str, in_comment: &mut bool| -> String {
+        let bytes = line.as_bytes();
+        let mut out = String::with_capacity(line.len());
+        let mut i = 0;
+        let mut in_quote: Option<u8> = None;
+        while i < bytes.len() {
+            if *in_comment {
+                if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    *in_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            let b = bytes[i];
+            if let Some(q) = in_quote {
+                out.push(b as char);
+                if b == q {
+                    in_quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'"' || b == b'\'' || b == b'`' {
+                in_quote = Some(b);
+                out.push(b as char);
+                i += 1;
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                *in_comment = true;
+                i += 2;
+                continue;
+            }
+            if b == b';' || b == b'#' {
+                break;
+            }
+            out.push(b as char);
+            i += 1;
+        }
+        out
+    };
+
+    for (index, raw_line) in source.lines().enumerate() {
+        let line_no = index + 1;
+        let cleaned = strip_comments(raw_line, &mut in_block_comment);
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        let opcode = first.to_ascii_lowercase();
+        match opcode.as_str() {
+            "function" | "section" | "!macro" => {
+                if let Some(line) = pending_fileread_line.take() {
+                    let scope = current_block.as_deref().unwrap_or("<top-level>");
+                    return Err(format!(
+                        "NSIS block {scope} calls FileRead at line {line} without a subsequent ClearErrors"
+                    ));
+                }
+                let name = parts.next().unwrap_or("<anonymous>");
+                current_block = Some(format!("{first} {name}"));
+            }
+            "functionend" | "sectionend" | "!macroend" => {
+                if let Some(line) = pending_fileread_line.take() {
+                    let scope = current_block.as_deref().unwrap_or("<top-level>");
+                    return Err(format!(
+                        "NSIS block {scope} calls FileRead at line {line} without a subsequent ClearErrors before {first}"
+                    ));
+                }
+                current_block = None;
+            }
+            "fileread" | "filereadbyte" | "filereadword" | "filereadutf16le" => {
+                pending_fileread_line = Some(line_no);
+            }
+            "clearerrors" => {
+                pending_fileread_line = None;
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(line) = pending_fileread_line {
+        let scope = current_block.as_deref().unwrap_or("<top-level>");
+        return Err(format!(
+            "NSIS block {scope} calls FileRead at line {line} without a subsequent ClearErrors"
+        ));
+    }
+    Ok(())
+}
+
 /// Next development version for `identity` from the repository tags.
 pub(crate) fn default_dev_version(root: &Path, at: DateTime<Utc>) -> Result<String, ErrorEnvelope> {
     delta_app::dev_version(&git_tags(root)?, at)
@@ -285,17 +405,23 @@ pub(crate) struct PackagingContext {
     pub fingerprint: String,
     git_branch: Option<String>,
     git_commit: Option<String>,
+    git_dirty: Option<bool>,
 }
 
 impl PackagingContext {
     pub fn prepare(root: &Path, output: &Path) -> Result<Self, ErrorEnvelope> {
         let root = plain_canonical(root).map_err(|e| failure("PACKAGE_ROOT", e))?;
-        if !root.join(NSIS_TEMPLATE).is_file() {
+        let nsis_template_path = root.join(NSIS_TEMPLATE);
+        if !nsis_template_path.is_file() {
             return Err(failure(
                 "PACKAGE_ROOT",
                 "build requires the DELTA workspace",
             ));
         }
+        let nsis_source =
+            fs::read_to_string(&nsis_template_path).map_err(|e| failure("NSIS_TEMPLATE", e))?;
+        validate_nsis_fileread_clear_errors(&nsis_source)
+            .map_err(|e| failure("NSIS_TEMPLATE", e))?;
         let makensis = find_makensis(&root)?;
         let fingerprint = crate::verify_common::source_fingerprint(&root)?;
         fs::create_dir_all(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
@@ -303,6 +429,7 @@ impl PackagingContext {
         let licenses = collect_workspace_licenses(&root, &output, false)?;
         let tags = git_tags(&root)?;
         let (git_branch, git_commit) = git_head_info(&root);
+        let git_dirty = git_worktree_dirty(&root);
         Ok(Self {
             root,
             output,
@@ -312,6 +439,7 @@ impl PackagingContext {
             fingerprint,
             git_branch,
             git_commit,
+            git_dirty,
         })
     }
 
@@ -482,6 +610,7 @@ impl PackagingContext {
             source_fingerprint: self.fingerprint.clone(),
             git_branch: self.git_branch.clone(),
             git_commit: self.git_commit.clone(),
+            git_dirty: self.git_dirty,
             nsis: format!("{NSIS_VERSION} (template-enforced)"),
             built_at,
             binary_imports: imports,
@@ -932,6 +1061,10 @@ pub(crate) struct InstallDevReceipt {
     pub git_branch: Option<String>,
     #[serde(default)]
     pub git_commit: Option<String>,
+    #[serde(default)]
+    pub git_head_sha: Option<String>,
+    #[serde(default)]
+    pub dirty: Option<bool>,
     pub verified_registry_version: Option<String>,
     pub verified_exe_version: Option<String>,
     pub restart_process_id: Option<u32>,
@@ -1113,6 +1246,8 @@ fn validate_install_dev_artifact(
     receipt.source_fingerprint = Some(artifact.source_fingerprint.clone());
     receipt.git_branch = artifact.git_branch.clone();
     receipt.git_commit = artifact.git_commit.clone();
+    receipt.git_head_sha = artifact.git_commit.clone();
+    receipt.dirty = artifact.git_dirty;
     Ok((identity, validated_version))
 }
 
@@ -1475,7 +1610,7 @@ pub(crate) fn release_keygen(key_file: &Path, repository: &Path) -> Result<Value
         "status": "generated",
         "key_file": key_file,
         "public_key_hex": hex::encode(key.verifying_key().to_bytes()),
-        "next": "Back up the key file offline (ACT-10), then set public_key_hex in crates/delta-app/src/release-signing-key.json",
+        "next": "Back up the key file offline (ACT-10), then set public_key_hex in crates/delta-app/src/release-signing-key.json and release-keys/release-signing-key.json",
     }))
 }
 
@@ -2253,7 +2388,48 @@ pub(crate) fn release_rehearse(root: &Path) -> Result<Value, ErrorEnvelope> {
         }
     }
 
-    Ok(json!({
+    let receipt = build_rehearsal_receipt(
+        identity,
+        &v1,
+        &v2,
+        &ranges,
+        started.elapsed().as_millis() as u64,
+        &RehearsalSourceBinding {
+            source_fingerprint: &context.fingerprint,
+            git_branch: context.git_branch.as_deref(),
+            git_head_sha: context.git_commit.as_deref(),
+            dirty: context.git_dirty,
+        },
+    );
+    let final_fingerprint = crate::verify_common::source_fingerprint(root)?;
+    let (_, final_head_sha) = git_head_info(root);
+    verify_receipt_source_binding(
+        receipt["sourceFingerprint"].as_str(),
+        receipt["gitHeadSha"].as_str(),
+        &final_fingerprint,
+        final_head_sha.as_deref(),
+    )?;
+    Ok(receipt)
+}
+
+/// Source-tree binding attached to rehearsal receipts so stale receipts from another commit or
+/// modified worktree cannot masquerade as fresh verification evidence.
+pub(crate) struct RehearsalSourceBinding<'a> {
+    pub source_fingerprint: &'a str,
+    pub git_branch: Option<&'a str>,
+    pub git_head_sha: Option<&'a str>,
+    pub dirty: Option<bool>,
+}
+
+pub(crate) fn build_rehearsal_receipt(
+    identity: InstallIdentity,
+    v1: &str,
+    v2: &str,
+    ranges: &[String],
+    elapsed_ms: u64,
+    source: &RehearsalSourceBinding<'_>,
+) -> Value {
+    json!({
         "status": "passed",
         "identity": identity.name(),
         "v1": v1,
@@ -2261,8 +2437,62 @@ pub(crate) fn release_rehearse(root: &Path) -> Result<Value, ErrorEnvelope> {
         "tamper_checks_passed": 6,
         "start_menu_shortcut_preserved": true,
         "range_resume_headers": ranges,
-        "elapsed_ms": started.elapsed().as_millis() as u64,
-    }))
+        "elapsed_ms": elapsed_ms,
+        "sourceFingerprint": source.source_fingerprint,
+        "gitBranch": source.git_branch,
+        "gitHeadSha": source.git_head_sha,
+        "dirty": source.dirty,
+    })
+}
+
+/// Verify that a receipt's `sourceFingerprint` and `gitHeadSha` match the current workspace
+/// snapshot so stale receipts from an earlier commit or dirty tree are rejected.
+pub(crate) fn verify_receipt_source_binding(
+    receipt_fingerprint: Option<&str>,
+    receipt_head_sha: Option<&str>,
+    current_fingerprint: &str,
+    current_head_sha: Option<&str>,
+) -> Result<(), ErrorEnvelope> {
+    let recorded_fp = receipt_fingerprint
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            failure(
+                "RECEIPT_SOURCE_FINGERPRINT_MISSING",
+                "receipt is missing sourceFingerprint binding",
+            )
+        })?;
+    if recorded_fp != current_fingerprint {
+        return Err(failure(
+            "RECEIPT_SOURCE_FINGERPRINT_MISMATCH",
+            format!(
+                "receipt sourceFingerprint {recorded_fp} does not match current workspace {current_fingerprint}"
+            ),
+        ));
+    }
+    if let Some(expected_sha) = current_head_sha
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let recorded_sha = receipt_head_sha
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                failure(
+                    "RECEIPT_GIT_HEAD_MISSING",
+                    "receipt is missing gitHeadSha binding",
+                )
+            })?;
+        if recorded_sha != expected_sha {
+            return Err(failure(
+                "RECEIPT_GIT_HEAD_MISMATCH",
+                format!(
+                    "receipt gitHeadSha {recorded_sha} does not match current HEAD {expected_sha}"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -2712,9 +2942,14 @@ mod tests {
         let sha = commit.expect("expected HEAD commit SHA");
         assert_eq!(sha.len(), 40);
         assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(git_worktree_dirty(&repo), Some(false));
+        fs::write(repo.join("untracked.tmp"), b"dirty").unwrap();
+        assert_eq!(git_worktree_dirty(&repo), Some(true));
+        fs::remove_file(repo.join("untracked.tmp")).unwrap();
+        assert_eq!(git_worktree_dirty(&repo), Some(false));
 
         // A clean PR-branch dev installer sidecar loads and passes install-dev validation,
-        // populating sourceFingerprint, gitBranch and gitCommit on the receipt.
+        // populating sourceFingerprint, gitBranch, gitCommit, gitHeadSha and dirty on the receipt.
         let setup = root.join("delta-dev-setup-0.1.2-dev.20261127000000-x64.exe");
         fs::write(&setup, b"fake-setup-payload").unwrap();
         let artifact = InstallerArtifact {
@@ -2726,6 +2961,7 @@ mod tests {
             source_fingerprint: "b".repeat(64),
             git_branch: branch.clone(),
             git_commit: Some(sha.clone()),
+            git_dirty: Some(false),
             nsis: "3.13 (template-enforced)".into(),
             built_at: "2026-11-27T00:00:00Z".into(),
             binary_imports: json!({}),
@@ -2738,6 +2974,7 @@ mod tests {
         let loaded = InstallerArtifact::load(&setup).unwrap();
         assert_eq!(loaded.git_branch.as_deref(), Some("fix/50-preview-branch"));
         assert_eq!(loaded.git_commit.as_deref(), Some(sha.as_str()));
+        assert_eq!(loaded.git_dirty, Some(false));
 
         let mut receipt = InstallDevReceipt::start("delta-dev", &setup, "");
         let (id, ver) =
@@ -2750,6 +2987,19 @@ mod tests {
         );
         assert_eq!(receipt.git_branch.as_deref(), Some("fix/50-preview-branch"));
         assert_eq!(receipt.git_commit.as_deref(), Some(sha.as_str()));
+        assert_eq!(receipt.git_head_sha.as_deref(), Some(sha.as_str()));
+        assert_eq!(receipt.dirty, Some(false));
+        let receipt_json = serde_json::to_value(&receipt).unwrap();
+        assert_eq!(receipt_json["gitHeadSha"], json!(sha));
+        assert_eq!(receipt_json["sourceFingerprint"], json!("b".repeat(64)));
+        assert_eq!(receipt_json["dirty"], json!(false));
+        verify_receipt_source_binding(
+            receipt.source_fingerprint.as_deref(),
+            receipt.git_head_sha.as_deref(),
+            &"b".repeat(64),
+            Some(&sha),
+        )
+        .unwrap();
 
         // Non-dev identity packages remain refused.
         let mut wrong_id_artifact = loaded.clone();
@@ -3053,5 +3303,115 @@ mod tests {
         assert!(release_verify(&missing_dir, "0.1.2").is_err());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn nsis_template_enforces_pin_exit_codes_and_fileread_clear_errors() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let template = fs::read_to_string(root.join(NSIS_TEMPLATE)).unwrap();
+        assert!(template.contains("!if \"${NSIS_VERSION}\" != \"v3.13\""));
+        assert!(template.contains("SetCompressor zlib"));
+        assert!(template.contains("RequestExecutionLevel user"));
+        assert!(template.contains("!define DELTA_EXIT_FOLDER_TAKEN 7"));
+        assert!(template.contains("!define DELTA_EXIT_FILES_NOT_WRITTEN 8"));
+        validate_nsis_fileread_clear_errors(&template).unwrap();
+
+        // Synthetic NSIS fixture with a FileRead loop followed by ClearErrors passes.
+        let valid_loop = r#"
+Function ReadSettings
+  FileOpen $0 "$INSTDIR\settings.ini" r
+  loop:
+    FileRead $0 $1
+    IfErrors done
+    Goto loop
+  done:
+  ClearErrors
+  FileClose $0
+FunctionEnd
+"#;
+        validate_nsis_fileread_clear_errors(valid_loop).unwrap();
+
+        // Missing ClearErrors after FileRead (even when ClearErrors ran before the loop) fails.
+        let missing_clear = r#"
+Function BrokenRead
+  ClearErrors
+  FileOpen $0 "$INSTDIR\settings.ini" r
+  loop:
+    FileRead $0 $1
+    IfErrors done
+    Goto loop
+  done:
+  FileClose $0
+FunctionEnd
+"#;
+        let err = validate_nsis_fileread_clear_errors(missing_clear).unwrap_err();
+        assert!(err.contains("BrokenRead"), "{err}");
+
+        // A commented-out ClearErrors must not satisfy the static assertion.
+        let commented_clear = r#"
+!macro READ_LOOP
+  FileRead $0 $1
+  ; ClearErrors
+  /* ClearErrors */
+!macroend
+"#;
+        let err = validate_nsis_fileread_clear_errors(commented_clear).unwrap_err();
+        assert!(err.contains("READ_LOOP"), "{err}");
+    }
+
+    #[test]
+    fn rehearsal_receipt_binds_git_head_sha_and_source_fingerprint() {
+        let sha = "a".repeat(40);
+        let fp = "f".repeat(64);
+        let receipt = build_rehearsal_receipt(
+            InstallIdentity::Test,
+            "0.1.2-dev.20261213000000",
+            "0.1.2-dev.20261213000101",
+            &["bytes=0-1023".to_string()],
+            4200,
+            &RehearsalSourceBinding {
+                source_fingerprint: &fp,
+                git_branch: Some("main"),
+                git_head_sha: Some(&sha),
+                dirty: Some(false),
+            },
+        );
+        assert_eq!(receipt["sourceFingerprint"], json!(fp));
+        assert_eq!(receipt["gitHeadSha"], json!(sha));
+        assert_eq!(receipt["gitBranch"], json!("main"));
+        assert_eq!(receipt["dirty"], json!(false));
+
+        verify_receipt_source_binding(
+            receipt["sourceFingerprint"].as_str(),
+            receipt["gitHeadSha"].as_str(),
+            &fp,
+            Some(&sha),
+        )
+        .unwrap();
+
+        assert_eq!(
+            verify_receipt_source_binding(None, Some(&sha), &fp, Some(&sha))
+                .unwrap_err()
+                .code,
+            "RECEIPT_SOURCE_FINGERPRINT_MISSING"
+        );
+        assert_eq!(
+            verify_receipt_source_binding(Some(&"0".repeat(64)), Some(&sha), &fp, Some(&sha))
+                .unwrap_err()
+                .code,
+            "RECEIPT_SOURCE_FINGERPRINT_MISMATCH"
+        );
+        assert_eq!(
+            verify_receipt_source_binding(Some(&fp), None, &fp, Some(&sha))
+                .unwrap_err()
+                .code,
+            "RECEIPT_GIT_HEAD_MISSING"
+        );
+        assert_eq!(
+            verify_receipt_source_binding(Some(&fp), Some(&"1".repeat(40)), &fp, Some(&sha))
+                .unwrap_err()
+                .code,
+            "RECEIPT_GIT_HEAD_MISMATCH"
+        );
     }
 }

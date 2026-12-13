@@ -6,7 +6,7 @@
 
 | 参数 | 说明 |
 | --- | --- |
-| `--data-dir <dir>` | 覆盖本次运行的应用数据目录（优先级高于 `DELTA_DATA_DIR` 与通道默认路径）；不可写时立即失败不回退 |
+| `--data-dir <dir>` | 覆盖本次运行的应用数据目录（4 级优先级：`--data-dir` > `DELTA_DATA_DIR` > 可执行文件同级 `.delta-portable` 标记 -> `<exe_dir>/data` 旁路 `%LOCALAPPDATA%` > 通道默认 `%LOCALAPPDATA%\<identity>`）；不可写时立即失败不回退 |
 | `--background` | 启动后驻留系统托盘且不显示主窗口（若托盘注册失败则退化为任务栏最小化且不抢焦点）；若同身份实例已在运行则静默退出 |
 | `--ui-smoke [--data-dir <dir>]` | 在临时目录执行静音隐藏窗口 NSH 挂载冒烟与 `settings/layout.json` 读写校验，输出 JSON 并断言 0 可见窗口、0 焦点抢占 |
 | `--build-info` | 输出 JSON 构建元数据（`product`、`version`、`channel`、`identity`、`source_fingerprint`） |
@@ -38,11 +38,11 @@
 | --- | --- | --- |
 | `credential` | `credential set\|get\|delete [--provider <p>] [--user <u>] [--prefix <delta-test-*>] [--stdin]` | 读写/删除数据目录内 DPAPI 加密凭据；`set` 强制要求 `--stdin`（拒绝 `--secret` 命令行传密，长度上限 16,384 字节），`get` 只返回不透明引用 `credential://<ns>:<provider>` 不回显明文；默认 `provider=tiingo`、`user=default` |
 | `package-build` | `package-build [--identity delta-dev\|delta-test\|delta-dev-test] [--version <v>] [--out-dir <dir>]` | 静态 CRT（`+crt-static`）Release 编译 + PE 导入表审查 + NSIS `3.13` 打包至 `dist/`（同时写出 `.package.json` 旁车并清理同身份旧包）；别名 `installer-build`；禁止直接构建 `delta` 正式包 |
-| `install-dev` | `install-dev [--package <setup.exe>] [--test-identity]` | 校验旁车哈希后静默安装/升级本机 `delta-dev`（加 `--test-identity` 指向 `delta-dev-test`）并经桌面壳脱离 Job Object 启动 `--background`，回执写入 `.local/reports/m3/install-dev/` |
-| `release-keygen` | `release-keygen [--key-file <file>]` | 生成正式版 Ed25519 私钥（默认 `%APPDATA%\delta-release\update-signing.key`）并更新公钥清单；拒绝覆盖已有文件，拒绝写进 Git 仓库内 |
+| `install-dev` | `install-dev [--package <setup.exe>] [--test-identity]` | 校验旁车哈希后静默安装/升级本机 `delta-dev`（加 `--test-identity` 指向 `delta-dev-test`）并经桌面壳脱离 Job Object 启动 `--background`，回执含 `sourceFingerprint` / `gitHeadSha` / `dirty` 并写入 `.local/reports/m3/install-dev/` |
+| `release-keygen` | `release-keygen [--key-file <file>]` | 生成正式版 Ed25519 私钥（默认 `%APPDATA%\delta-release\update-signing.key`）并提示同步更新 `crates/delta-app/src/release-signing-key.json` 与 `release-keys/release-signing-key.json`；拒绝覆盖已有文件，拒绝写进 Git 仓库内 |
 | `release-build` | `release-build --version 0.1.N [--key-file <file>] [--out-dir <dir>]` 或加 `--test-identity --key-file <tmp>` | 构建并签名正式版或测试身份发布包，输出 `*-setup-<ver>-x64.exe`、`latest.json` 与 `*.sig`；默认输出至 `.local/reports/m3/release` |
 | `release-verify` | `release-verify --dir <dir> --version 0.1.N` | 使用编译内置公钥验证签名发布包完整度、版本、哈希及篡改拒装行为 |
-| `release-rehearse` | `release-rehearse` | 在隔离 `delta-test` 身份使用一次性临时密钥完整演练打包、安装、签名升级与篡改拒装 |
+| `release-rehearse` | `release-rehearse` | 在隔离 `delta-test` 身份使用一次性临时密钥完整演练打包、安装、签名升级与篡改拒装，回执绑定并校验 `sourceFingerprint` 与 `gitHeadSha` |
 | `update-test-source` | `update-test-source --release-dir <dir> [--seconds <n>]` | 启动本地 `127.0.0.1` 环回 HTTP 更新源供测试身份演练（`10..=14400` 秒，默认 `1800`） |
 | `control` | `control focus\|quit-for-update [--identity <id>] [--timeout-secs <n>]` | 向运行中同身份实例的命名管道发送聚焦或优雅退出指令（超时 `1..=120` 秒，默认 `30`）；跨身份调用返回 `CONTROL_IDENTITY` |
 | `verify-stage` | `verify-stage --stage M3 --plan-version 1.0 [--installer] [--ui-smoke]` | 运行完整 M3 阶段自动化门禁，生成带源码指纹的报告至 `.local/reports/m3/` |
@@ -56,7 +56,7 @@
 
 | 变量 | 适用范围 | 说明 |
 | --- | --- | --- |
-| `DELTA_DATA_DIR` | `delta` / `delta-cli` | 覆盖应用数据根目录（低于 `--data-dir`，高于 `%LOCALAPPDATA%\<identity>`）；开发/源码构建仍禁止指向正式版目录 |
+| `DELTA_DATA_DIR` | `delta` / `delta-cli` | 覆盖应用数据根目录（低于 `--data-dir`，高于可执行文件同级 `.delta-portable` 标记与 `%LOCALAPPDATA%\<identity>`）；开发/源码构建仍禁止指向正式版目录 |
 | `DELTA_DOCUMENTS_DIR` | `delta` / `delta-cli` | 覆盖用户文档根目录（默认经 Win32 `SHGetKnownFolderPath(FOLDERID_Documents)` 解析），影响 `exports/` 与 `backups/` 默认路径 |
 | `DELTA_MAKENSIS` | `delta-cli package-build` / `release-build` | 显式指定 `makensis.exe` 路径（未设置时默认查找 `.local/tools/nsis-3.13/makensis.exe`） |
 | `DELTA_DEV_AUTO_INSTALL` | `delta-cli install-dev` | 设为 `0` 时跳过对真实 `delta-dev` 的自动安装并输出跳过回执（不影响 `delta-dev-test`） |
@@ -106,7 +106,7 @@
   - 管道属性：`PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE` + `PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS`。
   - 服务端逐连接核验客户端进程与服务端同 Windows Session 且同用户 SID，并核验请求体中的 `identity` 一致，否则返回 `rejected` 且不触发宿主回调；响应状态枚举为 `ok`、`busy`、`save-failed`、`rejected`。
 - **Ed25519 更新签名（`D-41`，`crates/delta-app/src/update.rs`）**：
-  - 签名域 `delta-update-v1`，签名原文为 `delta-update-v1\n{channel}\n{version}\n{file}\n{sha256}`。
+  - 签名域 `delta-update-v1`，签名原文为 `delta-update-v1\n{channel}\n{version}\n{file}\n{sha256}`；编译内置公钥 `crates/delta-app/src/release-signing-key.json` 与仓库镜像 `release-keys/release-signing-key.json` 由单测强校验逐字节一致。
   - 正式版仅允许白名单 HTTPS 主机（`github.com`、`api.github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`），安装包上限 `512 MiB`，支持 `.partial` Range 断点续传，自动检查周期 24 小时。
 
 ## 6. NSIS 3.13 安装器参数与退出码
@@ -133,11 +133,11 @@ NSIS 模板 `crates/delta-cli/installer/delta.nsi` 固定使用 `SetCompressor z
 | 脚本 | 常用命令 | 职责 |
 | --- | --- | --- |
 | `scripts/quick_gate.py` | `python -B scripts/quick_gate.py [--all \| --base <ref>]` | 日常快速门禁（文档、diff、fmt、脚本单测、反向依赖裁剪 clippy & test）；`--ci-scope` 供 CI 路径分类 |
-| `scripts/check_docs.py` | `python -B scripts/check_docs.py` | Gen-2 文档治理、相对链接与锚点、FR/NFR/AC 追踪、工具链/Schema/反幽灵依赖/双语 README 守卫及动态同级仓名防泄露 |
+| `scripts/check_docs.py` | `python -B scripts/check_docs.py` | Gen-2 文档治理、相对链接与锚点、FR/NFR/AC 追踪、工具链/Schema/反幽灵依赖/双语 README 守卫、Git Index 双快照与动态同级仓名防泄露 |
 | `scripts/fetch_nsis.py` | `python -B scripts/fetch_nsis.py [--force]` | 拉取并 SHA-256 校验 NSIS `3.13` 便携包至 `.local/tools/nsis-3.13/` |
 | `scripts/capture_docs_shots.py` | `python -B scripts/capture_docs_shots.py [--check]` | 运行 `delta-desktop` 无头几何断言并导出/校验 `docs/assets/{hero-shell,data-workbench}-{light,dark}.png` |
 | `scripts/deps.py` | `python -B scripts/deps.py --audit` | 基于 `Cargo.lock` 执行 OSV（RustSec）漏洞与最新稳定版盘点（[D-44](../decisions/confirmed-decisions.md#d-44) 无等待冷却期；例外登记于 `scripts/deps-exceptions.json`） |
-| `scripts/collect_third_party_licenses.py` | `python -B scripts/collect_third_party_licenses.py --check` | 核验全部锁定依赖符合 15 项宽松许可白名单并与 `THIRD-PARTY-NOTICES.txt` 同步 |
+| `scripts/collect_third_party_licenses.py` | `python -B scripts/collect_third_party_licenses.py --check` | 核验 `Cargo.toml`/`Cargo.lock` 覆盖、15 项宽松许可白名单与 `THIRD-PARTY-NOTICES.txt` 漂移校验 |
 | `scripts/generate_icon.py` | `python -B scripts/generate_icon.py --check` | 校验品牌图标 `icon*.svg` / `icon*.ico` 逐字节确定性一致 |
 | `scripts/clean_artifacts.py` | `python -B scripts/clean_artifacts.py` | 清理过期 `target/` 中间产物与临时目录 |
 | `scripts/release.py` | `python -B scripts/release.py --help` | 每周只读 `Release Build Check` 版本计划与签名校验辅助 |
