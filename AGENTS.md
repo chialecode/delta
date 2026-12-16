@@ -46,6 +46,6 @@
 - 测试、门禁与开发期命令按 D-25 静音运行：不弹窗、不抢焦点、不自动打开浏览器或资源管理器、低优先级，见[前台无干扰约束](docs/dev-rules/quality-gates.md#foreground-quiet)。缺环境如实记 `not-run`，不靠删除或弱化测试制造通过。
 - 路径、文件名与命名空间一律小写 `delta`，正式版与开发版（`delta-dev`）数据隔离；源码运行和测试不读写正式版数据，见[安装与数据位置](docs/dev-rules/data-and-security.md#install-and-data-locations)。
 - 门禁分两级（[两级门禁](docs/dev-rules/quality-gates.md#gate-tiers)）：日常用 `python scripts/quick_gate.py`；发布前以及改到打包、安装、更新、签名或发布链路时跑整套 `verify-stage`。
-- 远端：push 与建 PR 长期授权；合并按上面的规则；改远端设置、规则集、签名密钥、发布正式版与改写远端历史需要用户对具体动作授权。
+- 远端：push 与建 PR 长期授权；合并按上面的规则；改远端设置、规则集、签名密钥、发布正式版与改写远端历史需要用户对具体动作授权。GitHub 请求串行、低频、有上限，不轮询，遇到限流立即停止（[GitHub 请求频率](docs/dev-rules/git-workflow.md#github-requests)）。
 
 子目录确有特殊实现约束时再增加嵌套 AGENTS，登记其作用域；不复制根规则或削弱公共契约。

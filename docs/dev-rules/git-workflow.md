@@ -34,4 +34,15 @@
 - **仓库入口**：开启 Issues（只允许协作者创建）与 Discussions，关闭 Wiki 与 Projects；PR 仅协作者可创建；允许自动合并与更新分支，合并后删除分支；网页提交要求 DCO 签名；来自 fork 的 PR 运行 workflow 前须维护者批准（所有外部贡献者）；安全问题走私密漏洞报告。远端设置的镜像是 [repository-settings.json](../../.github/repository-settings.json)、[rulesets/main.json](../../.github/rulesets/main.json) 与 [actions-policy.json](../../.github/actions-policy.json)，以 GitHub 实际回读为准，改远端设置时同步更新镜像；其中 `issue_creation_policy` 与 `pull_request_creation_policy` 的 REST 接口不返回，用 GraphQL 仓库字段 `issueCreationPolicy` / `pullRequestCreationPolicy` 核对。
 - **Actions**：当前远端白名单只允许镜像里列出的官方 action（`actions/checkout`、`actions/cache`、`actions/upload-artifact`、`actions/download-artifact`），远端强制固定完整 SHA 并注明版本，Dependabot 同步更新；token 默认只读。每周发布构建校验工作流 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（`Release Build Check`，[D-41](../decisions/confirmed-decisions.md#d-41) / 旧记录 55）仅由每周一 00:00 UTC 定时与无参数 `workflow_dispatch` 触发，并发组 `release-build-check`（`cancel-in-progress: false`），顶层 `permissions: {}`，全部 job（`plan`、`idle-audit`、`check`、`build`）限定 `github.ref == 'refs/heads/main'` 且均为只读权限（`contents: read`，仅 `plan` 额外持有 `actions: read` 以查询上次成功运行的 `head_sha`）；按 Option A 门控：`workflow_dispatch` 恒定跑完整 `check` + `build`，定时触发在 `main` `HEAD` 与上次成功运行一致时仅跑 Linux `idle-audit`（文档、空白、脚本单测与 OSV `deps.py --audit`）并跳过 Windows 重构建，有新提交或历史查询异常时 fail-open 跑完整 `check` + `build`（`check` 先跑 `deps.py --audit` 快速失败再装工具链与编译，并经 `actions/cache` 与 `build` 共享 `target/release` 与 `.local/target-packages`），最后经 `actions/upload-artifact` 保留 7 天构建产物，不设自动发布 job、不授予 `contents: write`、不创建 GitHub Release 或标签；签名私钥为 `release` 环境（只允许 `main` 部署）的 secret `UPDATE_SIGNING_KEY_PEM`，只在 `build` 的签名步骤读取并在 `finally` 删除（远端白名单、`release` 环境与 secret 变更须经用户授权并同步镜像）。
 - **Dependabot**（[.github/dependabot.yml](../../.github/dependabot.yml)，D-35 / [D-44](../decisions/confirmed-decisions.md#d-44)）：Cargo、`rust-toolchain.toml` 与 Actions 均按每日检查（Dependabot 支持的最快周期），不设上游发布等待期，新版本发现后立即提 PR 提示；兼容更新合为一组，关闭自动 rebase；风险分级见[依赖盘点](quality-gates.md#dependencies)：Cargo 兼容更新与 `rust-toolchain.toml` 小版本按低风险，主版本与 Actions 更新按高风险。Dependabot 告警与自动安全修复 PR 已打开，安全修复 PR 有就尽快处理。
-- **GitHub API / CLI 低频原则**：优先单次 `gh api` / `gh pr view` 获取所需字段，禁止高频轮询 CI 状态或重复调用远端写操作。
+
+<a id="github-requests"></a>
+### 3.1 GitHub 请求频率
+
+`gh` 命令、GitHub API、网页操作，以及对 GitHub 远端的 `git fetch`、`pull`、`push`，都记在同一个 GitHub 账号上，所有仓库、所有 Agent 共用。为降低被 GitHub 限流、标记或暂停的风险，按下面执行：
+
+- **串行**：同一时间只发一个 GitHub 请求；不并行调用，不用 `&`、`xargs -P` 或并行工具调用批量发。
+- **写操作有间隔、有上限**：建、改、关 issue 或 PR，评论、打标签、合并、重跑 CI、发版都算写操作。相邻两次至少间隔 10 秒，一个任务累计不超过 20 次；一次要处理 10 个以上 issue 或 PR 的批量整理，先征得用户同意再分批做。不自动循环开关 PR、刷标签或发相同评论。
+- **不轮询**：不运行 `gh pr checks --watch`、`gh run watch` 等长挂命令，不写循环查询，不建定时查询 GitHub 的任务。查同一个 PR 的 CI 状态，相邻至少间隔 5 分钟，等待期间先做别的事；超过 1 小时仍没有结果，停止查询并告知用户。
+- **读请求合并、复用**：一次 `--json` 取齐所需字段；本地 Git 或已有输出里有的信息不再查远端；列表查询加 `--limit`，不用 `--paginate` 遍历全部 issue、PR 或 Actions 记录。
+- **Git 远端**：`git fetch`、`pull` 只在开工、合并前、合并后按需各做一次；本地验证完再一次性 push 有效进展，不循环 fetch 或 push，不为每个小改动单独 push。
+- **出错即停**：遇到 403、429、`rate limit`、`secondary rate limit`、`abuse`，或账号被标记、暂停的提示，立即停止全部 GitHub 请求，不自动重试，不换账号或令牌绕过，把发生时间和错误信息报告给用户。
