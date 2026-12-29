@@ -17,7 +17,7 @@ DELTA 是本地优先的个人资产账本和投资复盘桌面工作台，目�
 | 问题 | 唯一维护入口 |
 | --- | --- |
 | 如何推进一次改动 | [AGENTS](../AGENTS.md)、[开发流程](dev-rules/development-workflow.md) |
-| 现在交付到哪里、下一步是什么 | `local` 上的代码、[逐需求追踪](delivery/traceability.json)、[工作记录](dev-rules/worklog.md) |
+| 现在交付到哪里、下一步是什么 | `main` 上的代码、[逐需求追踪](delivery/traceability.json)、[工作记录](dev-rules/worklog.md) |
 | 什么已经确认、什么只是默认值 | [有效决定](decisions/confirmed-decisions.md) |
 | 用户决定、人工检查、外部配置与具体远端授权 | [工作记录](dev-rules/worklog.md) |
 | 开源缺陷与上游适配缺口 | [上游事项台账](decisions/open-questions.md)（含 NSH 上游跟踪 `OSS-13`～`OSS-17`）；返工与后续优化在 [工作记录](dev-rules/worklog.md) |

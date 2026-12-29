@@ -20,11 +20,11 @@
 <a id="agent-handoff"></a>
 ## 2. 每次改动的流程
 
-1. 核对 `git status --short --branch`、工作记录和当前安装来源。`local` 串联本机已交付的功能。小改动在该分支完成，独立任务用 `git switch -c <类型>/<主题> local`。有并行工作时每个任务各用一棵工作树。
+1. 核对 `git status --short --branch`、工作记录和当前安装来源。`main` 串联本机已交付的功能。小改动在该分支完成，独立任务用 `git switch -c <类型>/<主题> main`。有并行工作时每个任务各用一棵工作树。
 2. 从用户操作追到数据写入和恢复路径，先明确验收办法。按改动范围执行本地门禁，日常入口 `python -B scripts/quick_gate.py`，发布与安装链路变动执行完整门禁。用 `git diff --check` 核对差异，按路径暂存，使用 Conventional Commits 和 `git commit -s`。
-3. 按 [REVIEW](../../REVIEW.md) 实看改动与证据。高风险变更保留独立审查与用户把关，预览只在隔离环境进行。普通任务先整合最新 `local`，复验后快进或正常合并，保留已经安装过的提交。
+3. 按 [REVIEW](../../REVIEW.md) 实看改动与证据。高风险变更保留独立审查与用户把关，预览只在隔离环境进行。普通任务先整合最新 `main`，复验后快进或正常合并，保留已经安装过的提交。
 4. 交付前检查新提交是否包含上次成功安装的提交，数据库版本是否可读。核对迁移内容和顺序，同号分叉须解决冲突，用旧样本演练升级、二次启动和失败恢复，备好一致快照。单个版本号或 Git 祖先关系各自都不能证明兼容。
-5. 只在交付桌面变更时从干净的 `local` 执行 `python scripts/local_install.py install`。失败或跳过时以最后成功的安装和现场核对为准。已迁移的资料使用前向修复，必要时将匹配的程序和备份在隔离目录配对恢复。
+5. 只在交付桌面变更时从干净的 `main` 执行 `python scripts/local_install.py install`。失败或跳过时以最后成功的安装和现场核对为准。已迁移的资料使用前向修复，必要时将匹配的程序和备份在隔离目录配对恢复。
 
 <a id="high-risk"></a>
 ### 2.1 高风险清单
@@ -44,8 +44,8 @@
 
 交付入口依次调用 `cargo run -p delta-cli -- package-build` 和 `cargo run -p delta-cli -- install-dev`，目标为 `delta-dev`，沿用 NSIS 安装包与原卸载项。
 
-1. **首次安装也自动完成**：本机没有 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.delta-dev` 就直接首次安装；已装版本不低于安装包时报 `INSTALL_DEV_DOWNGRADE`、本机不变；在干净的 `local` 上运行，从不碰正式版。`DELTA_DEV_AUTO_INSTALL=0` 时跳过（`reason=disabled`），只影响 `delta-dev`，不影响门禁的 `delta-dev-test`。
-2. **窗口开着时推迟**：`delta-dev` 在运行且已安装的 `delta-dev.exe` 有可见的顶层窗口（最小化也算，隐藏到托盘不算）时，说明用户正在使用，每 2 秒检查一次，最多等 10 分钟；仍开着就跳过这次安装（跳过不算失败，退出码 0），回执记 `reason=window_open` 。关窗后从 `local` 重试 `python scripts/local_install.py install`。窗口按已安装的 `delta-dev.exe` 路径匹配，`cargo run` 从源码运行的副本不算。
+1. **首次安装也自动完成**：本机没有 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.delta-dev` 就直接首次安装；已装版本不低于安装包时报 `INSTALL_DEV_DOWNGRADE`、本机不变；在干净的 `main` 上运行，从不碰正式版。`DELTA_DEV_AUTO_INSTALL=0` 时跳过（`reason=disabled`），只影响 `delta-dev`，不影响门禁的 `delta-dev-test`。
+2. **窗口开着时推迟**：`delta-dev` 在运行且已安装的 `delta-dev.exe` 有可见的顶层窗口（最小化也算，隐藏到托盘不算）时，说明用户正在使用，每 2 秒检查一次，最多等 10 分钟；仍开着就跳过这次安装（跳过不算失败，退出码 0），回执记 `reason=window_open` 。关窗后从 `main` 重试 `python scripts/local_install.py install`。窗口按已安装的 `delta-dev.exe` 路径匹配，`cargo run` 从源码运行的副本不算。
 3. **请托盘中的实例保存后退出**：经控制管道 `quit-for-update`，最多等 30 秒，从不强杀；忙碌或保存失败时放弃本次安装（`INSTALL_DEV_APP_BUSY`），本机不变。
 4. **静默安装并核对**：以 `/S /LOG=<日志>` 安装（覆盖安装时跳过开始菜单快捷方式区段，不重建也不改写已有开始菜单 `.lnk`，同时仍可创建桌面快捷方式；D-40），从卸载项与已安装程序的 `--build-info` 双重核对版本等于安装包；装完不论原来是否在运行，都以 `--background` 在系统托盘常驻、不打开主窗口、不抢焦点（D-36 / D-37）。
 5. **回执**：打印到标准输出并写 `.local/reports/m3/install-dev/install-dev.json`（失败时也写，带已知的旧版本、是否在运行与安装日志；门禁的测试身份写 `install-dev-delta-dev-test.json`，不覆盖它），字段统一为 camelCase：`identity`、`installed`、`skipped`、`reason`、`error`、`firstInstall`、`oldVersion`、`newVersion`、`installLocation`、`wasRunning`、`windowOpen`、`deferred`、`deferMs`、`quitMs`、`relaunched`、`background`、`inJob`、`elapsedMs`、`at`，另有 `installer`、`sourceFingerprint`、`gitBranch`、`gitCommit`、`verifiedRegistryVersion`、`verifiedExeVersion`、`restartProcessId`、`launchMethod`、`guidance`、`setup`。`inJob: true` 时请用户从开始菜单打开一次。

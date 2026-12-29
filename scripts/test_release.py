@@ -179,7 +179,7 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertNotIn("从 v0.1.1 升级说明", notes)
             self.assertNotIn("Inno Setup", notes)
             self.assertIn("feat(installer): switch to NSIS", notes)
-            self.assertIn("/compare/v0.1.1...v0.1.2", notes)
+            self.assertEqual("/compare/v0.1.1...v0.1.2" in notes, bool(os.getenv("GITHUB_REPOSITORY")))
             self.assertIn(sha, notes)
             sums = (out_dir / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(sums), 3)

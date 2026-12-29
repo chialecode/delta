@@ -21,7 +21,7 @@ use thiserror::Error;
 pub const SIGNATURE_DOMAIN: &str = "delta-update-v1";
 pub const MAX_UPDATE_BYTES: u64 = 512 * 1024 * 1024;
 pub const GITHUB_LATEST_RELEASE: &str =
-    "https://api.github.com/repos/release-owner/delta/releases/latest";
+    "https://api.github.com/repositories/1516787011/releases/latest";
 pub const ALLOWED_HOSTS: [&str; 4] = [
     "github.com",
     "api.github.com",
@@ -957,7 +957,7 @@ impl UpdateLoopbackServer {
     }
 
     pub fn latest_url(&self) -> String {
-        format!("{}/repos/release-owner/delta/releases/latest", self.base_url)
+        format!("{}/repositories/1516787011/releases/latest", self.base_url)
     }
 
     pub fn put(&self, name: &str, bytes: Vec<u8>) {
@@ -1054,7 +1054,7 @@ fn serve_loopback(
         stream.write_all(head.as_bytes())?;
         stream.write_all(body)
     };
-    if path == "/repos/release-owner/delta/releases/latest" {
+    if path == "/repositories/1516787011/releases/latest" {
         let names: Vec<String> = files.lock().unwrap().keys().cloned().collect();
         let assets: Vec<serde_json::Value> = names
             .iter()
@@ -1302,7 +1302,7 @@ mod tests {
         );
         // Transport: HTTPS to allowlisted hosts only; loopback HTTP only for the test policy.
         for ok in [
-            "https://api.github.com/repos/release-owner/delta/releases/latest",
+            "https://api.github.com/repositories/1516787011/releases/latest",
             "https://github.com/release-owner/delta/releases/download/v0.1.2/x.exe",
             "https://objects.githubusercontent.com/a",
             "https://release-assets.githubusercontent.com/a",
@@ -1310,7 +1310,7 @@ mod tests {
             assert!(url_allowed(ok, false).is_ok(), "{ok}");
         }
         for bad in [
-            "http://api.github.com/repos/release-owner/delta/releases/latest",
+            "http://api.github.com/repositories/1516787011/releases/latest",
             "https://evil.example.com/x.exe",
             "https://github.com.evil.example/x.exe",
             concat!("https://user", ":pass@github.com/x.exe"),
@@ -1563,7 +1563,7 @@ mod tests {
         });
 
         let policy = UpdatePolicy::test(
-            format!("http://{addr}/repos/release-owner/delta/releases/latest"),
+            format!("http://{addr}/repositories/1516787011/releases/latest"),
             Some(key.verifying_key()),
         );
         let client = UpdateClient::new(policy).unwrap();
@@ -1617,7 +1617,7 @@ mod tests {
         });
 
         let policy = UpdatePolicy::test(
-            format!("http://{addr}/repos/release-owner/delta/releases/latest"),
+            format!("http://{addr}/repositories/1516787011/releases/latest"),
             Some(key.verifying_key()),
         );
         let client = UpdateClient::new(policy).unwrap();

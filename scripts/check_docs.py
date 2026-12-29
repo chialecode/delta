@@ -245,6 +245,16 @@ def find_reference_index_file(
     if ref_dir_override is not None and ref_dir_override.strip():
         return probe_dir(Path(ref_dir_override.strip()))
 
+    # Linked worktrees share the same research catalog and source snapshots.
+    common = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    if common.returncode == 0:
+        local_index = probe_dir(Path(common.stdout.strip()) / "local" / "research")
+        if local_index is not None:
+            return local_index
+
     env_dir = os.environ.get("DELTA_REFERENCE_DIR", "").strip()
     if env_dir:
         return probe_dir(Path(env_dir))
@@ -325,7 +335,7 @@ def load_forbidden_repo_terms(
         if ref_index is not None
         else (explicit_ref_dir if explicit_ref_dir is not None and explicit_ref_dir.is_dir() else None)
     )
-    if ref_entry_dir is not None:
+    if ref_entry_dir is not None and not (ref_entry_dir / "catalog.toml").is_file():
         try:
             for child in sorted(ref_entry_dir.iterdir()):
                 if child.is_dir() and not child.name.startswith(".") and (child / ".git").exists():

@@ -1,13 +1,12 @@
 version: 2
-# Version update PRs are disabled. Keep ecosystem settings for manual reactivation.
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: daily
+      interval: monthly
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 1
     rebase-strategy: disabled
     groups:
       compatible:
@@ -19,20 +18,20 @@ updates:
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:
-      interval: daily
+      interval: monthly
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 1
     rebase-strategy: disabled
     commit-message:
       prefix: chore(toolchain)
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: daily
+      interval: monthly
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 1
     rebase-strategy: disabled
     groups:
       actions:

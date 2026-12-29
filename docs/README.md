@@ -2,7 +2,7 @@
 
 [本地待办、设计取舍与流程试验](dev-rules/worklog.md)随代码交接。
 
-基线：2026-09-26；D-43 纯 Rust NSH 底座重建与首期 3 区 K 线图表/数据工作台：2026-12-13（[D-43](decisions/confirmed-decisions.md#d-43) / [ADR-0004](decisions/0004-nsh-clean-shell.md)）。文档按受众拆分为**用户与运维文档**和**架构与开发正本**两层；active 设计与需求正本不代表全部产品业务功能均已实现。实际实现状态以 `local` 代码、[逐需求追踪](delivery/traceability.json)与[证据](evidence/README.md)为准；进行中的工作和待用户处理的事项见[工作记录](dev-rules/worklog.md)。
+基线：2026-09-26；D-43 纯 Rust NSH 底座重建与首期 3 区 K 线图表/数据工作台：2026-12-13（[D-43](decisions/confirmed-decisions.md#d-43) / [ADR-0004](decisions/0004-nsh-clean-shell.md)）。文档按受众拆分为**用户与运维文档**和**架构与开发正本**两层；active 设计与需求正本不代表全部产品业务功能均已实现。实际实现状态以 `main` 代码、[逐需求追踪](delivery/traceability.json)与[证据](evidence/README.md)为准；进行中的工作和待用户处理的事项见[工作记录](dev-rules/worklog.md)。
 
 ## 用户与运维文档
 

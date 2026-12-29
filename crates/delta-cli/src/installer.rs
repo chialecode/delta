@@ -1828,7 +1828,7 @@ pub(crate) fn release_verify(
         manifest: manifest.clone(),
         signature_hex: signature.clone(),
         installer_url: format!(
-            "https://github.com/release-owner/delta/releases/download/v{expected_version}/{safe_file}"
+            "https://api.github.com/repositories/1516787011/releases/tags/v{expected_version}#{safe_file}"
         ),
     };
     update::verify_installer(&policy, &offer, &installer).map_err(|e| failure(e.code(), e))?;

@@ -30,7 +30,7 @@ from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RELEASE_KEY_JSON = REPO_ROOT / "crates/delta-app/src/release-signing-key.json"
-REPO_SLUG = "release-owner/delta"
+REPO_SLUG = os.getenv("GITHUB_REPOSITORY", "")
 RELEASE_TAG_RE = re.compile(r"^v0\.1\.(\d+)$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HEX128_RE = re.compile(r"^[0-9a-f]{128}$")
@@ -255,7 +255,7 @@ def render_release_notes(
             lines.append(f"- （其余 {len(commits) - MAX_NOTES_COMMITS} 条提交见下方对比链接）")
     else:
         lines.append("- 本周例行构建校验。")
-    if previous_tag:
+    if previous_tag and REPO_SLUG:
         lines.extend(
             [
                 "",

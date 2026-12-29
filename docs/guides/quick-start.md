@@ -65,7 +65,7 @@ python -B scripts/fetch_nsis.py                                    # 校验 SHA-
 python scripts/local_install.py install                            # 从干净的 local 检查并更新已安装的 delta-dev
 ```
 
-全新环境先确认已无旧安装和资料，再从干净的 `local` 依次运行 `cargo run -p delta-cli -- package-build` 和 `cargo run -p delta-cli -- install-dev`。核对启动后运行 `python scripts/local_install.py init` 建立基线。
+全新环境先确认已无旧安装和资料，再从干净的 `main` 依次运行 `cargo run -p delta-cli -- package-build` 和 `cargo run -p delta-cli -- install-dev`。核对启动后运行 `python scripts/local_install.py init` 建立基线。
 
 关键行为说明：
 

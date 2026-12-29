@@ -440,7 +440,6 @@ Section "-Install"
   WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "DisplayVersion" "${DELTA_VERSION}"
   WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\${DELTA_DESKTOP_EXE}"'
   WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "Publisher" "DELTA Contributors"
-  WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "URLInfoAbout" "https://delta.invalid"
   WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${DELTA_UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
