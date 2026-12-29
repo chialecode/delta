@@ -201,7 +201,7 @@ fn git_tags(root: &Path) -> Result<Vec<String>, ErrorEnvelope> {
 }
 
 /// Current Git branch (when attached) and full commit SHA, best effort so packaging and
-/// `install-dev` record source context on both `main` and clean PR branches.
+/// local installation record source context on both `main` and clean PR branches.
 pub(crate) fn git_head_info(root: &Path) -> (Option<String>, Option<String>) {
     let query = |args: &[&str]| -> Option<String> {
         let result = run_quiet_command(
@@ -462,6 +462,9 @@ impl PackagingContext {
         version: &str,
         target_dir: &Path,
     ) -> Result<InstallerArtifact, ErrorEnvelope> {
+        if identity == InstallIdentity::Dev {
+            return Err(failure("PACKAGE_IDENTITY", "the old installer is retired"));
+        }
         let parsed = self.validate_version(identity, version)?;
         let version = parsed.to_string();
         let channel = identity.channel().as_str();
@@ -1024,7 +1027,7 @@ pub(crate) fn prune_older_packages(
     Ok(removed)
 }
 
-/// `install-dev` receipt (`S-30`). The fields are the same camelCase set the author's other
+/// local installation receipt (`S-30`). The fields are the same camelCase set the author's other
 /// desktop apps write, plus the DELTA-specific ones after `at`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1040,9 +1043,9 @@ pub(crate) struct InstallDevReceipt {
     pub new_version: String,
     pub install_location: String,
     pub was_running: bool,
-    /// A window of the running app was open when `install-dev` started.
+    /// A window of the running app was open when local installation started.
     pub window_open: bool,
-    /// `install-dev` waited for that window to close.
+    /// local installation waited for that window to close.
     pub deferred: bool,
     pub defer_ms: u64,
     pub quit_ms: u64,
@@ -1093,15 +1096,15 @@ impl InstallDevReceipt {
 /// Flag that starts the desktop app in the system tray without showing a window (D-36).
 pub(crate) const BACKGROUND_FLAG: &str = "--background";
 
-/// `DELTA_DEV_AUTO_INSTALL=0` turns `install-dev` of the real `delta-dev` off; the gates'
+/// Disable automatic installation of the release with DELTA_AUTO_INSTALL=0. The gates'
 /// `delta-dev-test` runs are never affected.
-pub(crate) const AUTO_INSTALL_SWITCH: &str = "DELTA_DEV_AUTO_INSTALL";
+pub(crate) const AUTO_INSTALL_SWITCH: &str = "DELTA_AUTO_INSTALL";
 
 fn auto_install_disabled(identity: InstallIdentity, switch: Option<&str>) -> bool {
-    identity == InstallIdentity::Dev && switch.is_some_and(|value| value.trim() == "0")
+    identity == InstallIdentity::Release && switch.is_some_and(|value| value.trim() == "0")
 }
 
-/// While a window of the running app is open the person is using it: `install-dev` checks
+/// While a window of the running app is open the person is using it: local installation checks
 /// every 2 s and gives up after 10 minutes (the install is then skipped, not failed).
 pub(crate) const WINDOW_POLL: Duration = Duration::from_secs(2);
 pub(crate) const WINDOW_WAIT: Duration = Duration::from_secs(600);
@@ -1149,7 +1152,7 @@ pub(crate) fn wait_while_window_open(
     }
 }
 
-/// Arguments for the app started after `install-dev`: its previous arguments when it was
+/// Arguments for the app started after local installation: its previous arguments when it was
 /// running, plus `--background` once (D-36).
 fn background_launch_args(mut previous: Vec<String>) -> Vec<String> {
     if !previous.iter().any(|arg| arg == BACKGROUND_FLAG) {
@@ -1158,33 +1161,30 @@ fn background_launch_args(mut previous: Vec<String>) -> Vec<String> {
     previous
 }
 
-/// Whether `install-dev` should ask the desktop shell (`explorer.exe`) to launch the app.
+/// Whether local installation should ask the desktop shell (`explorer.exe`) to launch the app.
 ///
-/// Only the real `delta-dev` identity uses the desktop shell (and only when `delta-cli` runs
+/// Only the release uses the desktop shell (and only when `delta-cli` runs
 /// inside a job object): test identities (`--test-identity` in `M3-A-06`) must inherit the
 /// gate's isolated `DELTA_DATA_DIR` / `DELTA_DOCUMENTS_DIR` / `LOCALAPPDATA` environment.
 fn should_use_desktop_shell(identity: InstallIdentity, caller_in_job: bool) -> bool {
-    !identity.is_test() && caller_in_job
+    identity == InstallIdentity::Release && caller_in_job
 }
 
 /// Local signed installation or isolated rehearsal. Never kills the running app. Installs on
 /// first use too. While a window of the running app is open it waits (`WINDOW_WAIT`) and
 /// then skips; after every successful install the app is started in the background, whether
 /// it was running or not (D-36: the person keeps the dev build running).
-/// A failed `install-dev`: the error and the receipt as far as it got.
+/// A failed local installation: the error and the receipt as far as it got.
 #[derive(Debug)]
 pub(crate) struct InstallDevFailure {
     pub error: ErrorEnvelope,
     pub receipt: Box<InstallDevReceipt>,
 }
 
-/// Where `install-dev` keeps its receipt: `install-dev.json` for `delta-dev`, a name of its
-/// own for the gate's test identity, so a gate run never overwrites the real receipt.
+/// Store isolated rehearsal receipts separately from the installed release.
 pub(crate) fn install_dev_receipt_name(identity: InstallIdentity) -> String {
     if identity == InstallIdentity::Release {
         "install.json".into()
-    } else if identity == InstallIdentity::Dev {
-        "install-dev.json".into()
     } else {
         format!("install-dev-{}.json", identity.name())
     }
@@ -1217,16 +1217,19 @@ pub(crate) fn install_dev(
     }
 }
 
-/// Validate that `artifact` matches `expected` (dev-like only) and has a valid semantic version,
-/// populating receipt source metadata. Both `main` and clean PR branches are accepted so local
-/// `delta-dev` can be updated before user PR review.
+/// Validate the release or isolated test identity and bind source metadata to the receipt.
 fn validate_install_dev_artifact(
     receipt: &mut InstallDevReceipt,
     artifact: &InstallerArtifact,
     expected: InstallIdentity,
 ) -> Result<(InstallIdentity, String), ErrorEnvelope> {
     let identity = artifact.identity()?;
-    if identity != expected || identity == InstallIdentity::Test {
+    if identity != expected
+        || !matches!(
+            identity,
+            InstallIdentity::Release | InstallIdentity::DevTest
+        )
+    {
         return Err(failure(
             "INSTALL_DEV_IDENTITY",
             format!(
@@ -1307,7 +1310,7 @@ fn install_dev_into(
         receipt.skipped = true;
         receipt.reason = Some("disabled".into());
         receipt.guidance = Some(format!(
-            "{AUTO_INSTALL_SWITCH}=0 turns install-dev off; unset it to install {}",
+            "{AUTO_INSTALL_SWITCH}=0 turns local installation off; unset it to install {}",
             identity.name()
         ));
         return Ok(());
@@ -2887,11 +2890,11 @@ mod tests {
     }
 
     #[test]
-    fn auto_install_switch_only_turns_off_the_real_dev_build() {
-        assert!(auto_install_disabled(InstallIdentity::Dev, Some("0")));
-        assert!(auto_install_disabled(InstallIdentity::Dev, Some(" 0 ")));
-        assert!(!auto_install_disabled(InstallIdentity::Dev, Some("1")));
-        assert!(!auto_install_disabled(InstallIdentity::Dev, None));
+    fn auto_install_switch_only_turns_off_the_release() {
+        assert!(auto_install_disabled(InstallIdentity::Release, Some("0")));
+        assert!(auto_install_disabled(InstallIdentity::Release, Some(" 0 ")));
+        assert!(!auto_install_disabled(InstallIdentity::Release, Some("1")));
+        assert!(!auto_install_disabled(InstallIdentity::Release, None));
         assert!(!auto_install_disabled(InstallIdentity::DevTest, Some("0")));
     }
 
@@ -2987,12 +2990,12 @@ mod tests {
         fs::remove_file(repo.join("untracked.tmp")).unwrap();
         assert_eq!(git_worktree_dirty(&repo), Some(false));
 
-        // A clean PR-branch dev installer sidecar loads and passes install-dev validation,
+        // An isolated rehearsal sidecar records source metadata,
         // populating sourceFingerprint, gitBranch, gitCommit, gitHeadSha and dirty on the receipt.
-        let setup = root.join("delta-dev-setup-0.1.2-dev.20261127000000-x64.exe");
+        let setup = root.join("delta-dev-test-setup-0.1.2-dev.20261127000000-x64.exe");
         fs::write(&setup, b"fake-setup-payload").unwrap();
         let artifact = InstallerArtifact {
-            identity: "delta-dev".into(),
+            identity: "delta-dev-test".into(),
             version: "0.1.2-dev.20261127000000".into(),
             setup_path: setup.clone(),
             setup_sha256: sha256_file(&setup).unwrap(),
@@ -3015,10 +3018,10 @@ mod tests {
         assert_eq!(loaded.git_commit.as_deref(), Some(sha.as_str()));
         assert_eq!(loaded.git_dirty, Some(false));
 
-        let mut receipt = InstallDevReceipt::start("delta-dev", &setup, "");
+        let mut receipt = InstallDevReceipt::start("delta-dev-test", &setup, "");
         let (id, ver) =
-            validate_install_dev_artifact(&mut receipt, &loaded, InstallIdentity::Dev).unwrap();
-        assert_eq!(id, InstallIdentity::Dev);
+            validate_install_dev_artifact(&mut receipt, &loaded, InstallIdentity::DevTest).unwrap();
+        assert_eq!(id, InstallIdentity::DevTest);
         assert_eq!(ver, "0.1.2-dev.20261127000000");
         assert_eq!(
             receipt.source_fingerprint.as_deref(),
@@ -3040,15 +3043,15 @@ mod tests {
         )
         .unwrap();
 
-        // Non-dev identity packages remain refused.
+        // Mismatched identity packages remain refused.
         let mut wrong_id_artifact = loaded.clone();
         wrong_id_artifact.identity = "delta-test".into();
-        let mut wrong_receipt = InstallDevReceipt::start("delta-dev", &setup, "");
+        let mut wrong_receipt = InstallDevReceipt::start("delta-dev-test", &setup, "");
         assert_eq!(
             validate_install_dev_artifact(
                 &mut wrong_receipt,
                 &wrong_id_artifact,
-                InstallIdentity::Dev
+                InstallIdentity::DevTest
             )
             .unwrap_err()
             .code,
@@ -3093,10 +3096,10 @@ mod tests {
             background_launch_args(vec!["--background".into()]),
             vec!["--background"]
         );
-        // Real `delta-dev` uses the desktop shell when inside a job; test identities stay on
+        // The release uses the desktop shell when inside a job; test identities stay on
         // `spawn_detached_app` to keep the gate's isolated environment variables.
-        assert!(should_use_desktop_shell(InstallIdentity::Dev, true));
-        assert!(!should_use_desktop_shell(InstallIdentity::Dev, false));
+        assert!(should_use_desktop_shell(InstallIdentity::Release, true));
+        assert!(!should_use_desktop_shell(InstallIdentity::Release, false));
         assert!(!should_use_desktop_shell(InstallIdentity::DevTest, true));
         assert!(!should_use_desktop_shell(InstallIdentity::DevTest, false));
     }

@@ -503,7 +503,7 @@ fn render_storage_tool(workspace: WorkspaceState) -> impl IntoElement {
                             .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
-                        text("所有 K 线数据均按构建通道隔离保存在当前数据目录的 market_data/ 子目录下，正式版与开发版完全隔离；写入采用临时文件原子替换与时间戳去重合并。")
+                        text("所有 K 线数据均按构建通道隔离保存在当前数据目录的 market_data/ 子目录下，正式资料与源码沙箱独立存放；写入采用临时文件原子替换与时间戳去重合并。")
                             .text_xs()
                             .text_color(move || t.color(semantic::MUTED_FOREGROUND)),
                     ),

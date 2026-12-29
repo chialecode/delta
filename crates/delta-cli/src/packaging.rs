@@ -529,8 +529,8 @@ pub(crate) fn build_packages(
     fs::create_dir_all(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
     let output = fs::canonicalize(output).map_err(|e| failure("PACKAGE_OUTPUT", e))?;
     let licenses = collect_workspace_licenses(&root, &output, true)?;
-    let mut artifacts = Vec::new();
-    for channel in ["release", "dev"] {
+    let channel = "release";
+    let artifacts = {
         let app = product(channel)?;
         let target = root.join(".local/target-packages");
         let build = run_static_crt_release_build(
@@ -562,15 +562,7 @@ pub(crate) fn build_packages(
         fs::create_dir(&directory).map_err(|e| failure("PACKAGE_STAGE", e))?;
         fs::copy(&desktop, directory.join(format!("{app}.exe")))
             .map_err(|e| failure("PACKAGE_COPY", e))?;
-        fs::copy(
-            &cli,
-            directory.join(if channel == "dev" {
-                "delta-dev-cli.exe"
-            } else {
-                "delta-cli.exe"
-            }),
-        )
-        .map_err(|e| failure("PACKAGE_COPY", e))?;
+        fs::copy(&cli, directory.join("delta-cli.exe")).map_err(|e| failure("PACKAGE_COPY", e))?;
         fs::write(
             directory.join("binary-imports.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
@@ -587,7 +579,7 @@ pub(crate) fn build_packages(
         copy_tree(&licenses.dir, &directory.join("third-party-licenses"))?;
         fs::write(directory.join("README.txt"), format!(
             "DELTA {} ({channel})\r\n\r\nWindows x64; no Rust/MSVC/Python development tools or separately installed VC runtime required. The CRT is statically linked; binary-imports.json lists Windows DLL dependencies.\r\nRun {app}.exe to open the desktop.\r\nInstall for the current user from this extracted directory:\r\n{installer} package-install --channel {channel} --package-dir .\r\nClose the desktop, then uninstall using this extracted CLI outside Programs/{app}:\r\n{installer} package-uninstall --channel {channel}\r\nUninstall removes verified application files and preserves library data and unknown files. Running the installed CLI to uninstall refuses before removing files.\r\nThis package is unsigned. Clean-machine, IME, keyboard and scaling checks remain manual.\r\n", env!("CARGO_PKG_VERSION"),
-            installer = if channel == "dev" { "delta-dev-cli.exe" } else { "delta-cli.exe" })) .map_err(|e| failure("PACKAGE_README", e))?;
+            installer = "delta-cli.exe")) .map_err(|e| failure("PACKAGE_README", e))?;
         let mut files = BTreeMap::new();
         collect_files(&directory, &directory, &mut files)?;
         let manifest = PackageManifest {
@@ -625,13 +617,13 @@ pub(crate) fn build_packages(
         }
         zip.finish().map_err(|e| failure("PACKAGE_ZIP", e))?;
         let zip_sha256 = sha256_file(&zip_path).map_err(|e| failure("PACKAGE_ZIP", e))?;
-        artifacts.push(PackageArtifact {
+        vec![PackageArtifact {
             channel: channel.into(),
             directory,
             zip_path,
             zip_sha256,
-        });
-    }
+        }]
+    };
     if crate::verify_common::source_fingerprint(&root)? != source_fingerprint {
         return Err(failure(
             "PACKAGE_SOURCE_CHANGED",
@@ -652,7 +644,13 @@ pub(crate) fn install(
     channel: &str,
     artifact_output: &Path,
 ) -> Result<PerUserPackageReceipt, ErrorEnvelope> {
-    let app = product(channel)?; // Validate before any filesystem mutation.
+    if channel != "release" {
+        return Err(failure(
+            "INVALID_CHANNEL",
+            "only release packages can be installed",
+        ));
+    }
+    let app = product(channel)?;
     let directory = fs::canonicalize(package_dir).map_err(|e| failure("MISSING_PACKAGE", e))?;
     reject_link(package_dir)?;
     reject_link(&directory.join("package-manifest.json"))?;
@@ -697,11 +695,7 @@ pub(crate) fn install(
     for (name, hash) in &manifest.files {
         checked_file(&directory, name, hash)?;
     }
-    let cli_name = if channel == "dev" {
-        "delta-dev-cli.exe"
-    } else {
-        "delta-cli.exe"
-    };
+    let cli_name = "delta-cli.exe";
     verify_binary(
         &directory.join(format!("{app}.exe")),
         channel,

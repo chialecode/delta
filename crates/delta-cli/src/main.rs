@@ -126,6 +126,14 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
         ));
     }
 
+    if !allow_raw_channel && channel_override == Some(BuildChannel::Dev) {
+        return Err(ErrorEnvelope::new(
+            "channel_isolation",
+            "use the source sandbox or an isolated test package",
+            false,
+        ));
+    }
+
     match sub {
         "--build-info" => {
             ensure_no_extra_args("--build-info", &sub_args)?;
@@ -144,7 +152,7 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        "package-build" | "installer-build" | "install-release" | "install-dev"
+        "package-build" | "installer-build" | "install-release" | "install-test"
         | "release-build" | "release-verify" | "release-rehearse" | "release-keygen"
         | "control" | "update-test-source" | "__migrate-portable" => {
             let canonical = if sub == "installer-build" {
@@ -370,7 +378,7 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
                 .ok_or_else(|| {
                     ErrorEnvelope::new("missing_localappdata", "LOCALAPPDATA is not set", false)
                 })?;
-            let ch = globals.channel_raw.as_deref().unwrap_or("dev");
+            let ch = globals.channel_raw.as_deref().unwrap_or("release");
             let out_dir = flags
                 .one("--out-dir")
                 .map(PathBuf::from)
@@ -395,7 +403,7 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
                 .ok_or_else(|| {
                     ErrorEnvelope::new("missing_localappdata", "LOCALAPPDATA is not set", false)
                 })?;
-            let ch = globals.channel_raw.as_deref().unwrap_or("dev");
+            let ch = globals.channel_raw.as_deref().unwrap_or("release");
             packaging::uninstall(&local_app_data, ch)?;
             print_json(&serde_json::json!({
                 "status": "uninstalled",
@@ -440,13 +448,15 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
 }
 
 fn require_identity(text: &str) -> Result<delta_app::InstallIdentity, ErrorEnvelope> {
-    delta_app::InstallIdentity::parse(text).ok_or_else(|| {
-        ErrorEnvelope::new(
-            "invalid_identity",
-            "expected delta, delta-dev, delta-test or delta-dev-test",
-            false,
-        )
-    })
+    delta_app::InstallIdentity::parse(text)
+        .filter(|id| *id != delta_app::InstallIdentity::Dev)
+        .ok_or_else(|| {
+            ErrorEnvelope::new(
+                "invalid_identity",
+                "expected delta, delta-test or delta-dev-test",
+                false,
+            )
+        })
 }
 
 /// M3 installer, update and lifecycle commands (`S-25`..`S-34`).
@@ -493,7 +503,7 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
             }));
             Ok(ExitCode::SUCCESS)
         }
-        "install-release" | "install-dev" => {
+        "install-release" | "install-test" => {
             let flags = ParsedFlags::parse(
                 sub,
                 sub_args,
@@ -505,7 +515,7 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
             )?;
             let expected = match (sub, flags.has("--test-identity")) {
                 ("install-release", false) => InstallIdentity::Release,
-                ("install-dev", true) => InstallIdentity::DevTest,
+                ("install-test", true) => InstallIdentity::DevTest,
                 _ => {
                     return Err(ErrorEnvelope::new(
                         "INSTALL_IDENTITY",
@@ -525,7 +535,7 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
             let log_dir = if expected == InstallIdentity::Release {
                 root.join(".local/reports")
             } else if root.join(installer::NSIS_TEMPLATE).is_file() {
-                root.join(".local/reports/m3/install-dev")
+                root.join(".local/reports/m3/install-test")
             } else {
                 package
                     .parent()

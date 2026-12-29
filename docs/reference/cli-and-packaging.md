@@ -17,7 +17,7 @@
 
 ## 2. 命令行工具子命令（`delta-cli`）
 
-所有 `delta-cli` 正常输出与错误均采用终端安全转义后的 RFC 8259 JSON（过滤/转义 C0/C1 控制字符）。全局参数 `--data-dir <dir>` 与 `--channel <release|dev|source>` 支持 `--flag value` 或 `--flag=value`；非正式版构建传入 `--channel release` 会被 `channel_isolation` 拒绝。
+所有 `delta-cli` 正常输出与错误均采用终端安全转义后的 RFC 8259 JSON（过滤/转义 C0/C1 控制字符）。全局参数 `--data-dir <dir>` 与 `--channel <release|source>` 支持 `--flag value` 或 `--flag=value`；非正式版构建传入 `--channel release` 会被 `channel_isolation` 拒绝。
 
 ### 2.1 历史 K 线行情命令（`delta-cli kline`）
 
@@ -48,7 +48,7 @@
 | `verify-stage` | `verify-stage --stage M3 --plan-version 1.0 [--installer] [--ui-smoke]` | 运行完整 M3 阶段自动化门禁，生成带源码指纹的报告至 `.local/reports/m3/` |
 | `--build-info` / `--version` / `--help` | 无附加参数 | 输出构建元数据 JSON、版本字符串或子命令帮助 |
 
-诊断与迁移专用子命令（仅用于测试与兼容诊断，非日常安装入口）：`package-portable-build [--out-dir <dir>]`、`package-install [--package-dir <dir>] [--local-app-data <dir>] [--out-dir <dir>] [--channel <ch>]`、`package-uninstall [--local-app-data <dir>] [--channel <ch>]`。
+诊断与迁移专用子命令（仅用于测试与兼容诊断，非日常安装入口）：`package-portable-build [--out-dir <dir>]`、`package-install [--package-dir <dir>] [--local-app-data <dir>] [--out-dir <dir>] [--channel release]`、`package-uninstall [--local-app-data <dir>] [--channel <ch>]`。
 
 ## 3. 环境变量参考
 
@@ -72,8 +72,8 @@
 
 | 变量 | 说明 |
 | --- | --- |
-| `DELTA_CHANNEL` | 编译期通道：`release` 或 `dev`（未设置时默认为 `source`） |
-| `DELTA_IDENTITY` | 编译期身份：`delta`、`delta-sandbox`、`delta-test`、`delta-dev-test`（`build.rs` 强校验与 `DELTA_CHANNEL` 一致） |
+| `DELTA_CHANNEL` | 编译期通道为 `release`，隔离测试身份可用 `dev`，未设置时为 `source` |
+| `DELTA_IDENTITY` | 编译期身份：`delta`、`delta-test`、`delta-dev-test`（`build.rs` 强校验与 `DELTA_CHANNEL` 一致） |
 | `DELTA_VERSION` | 编译期语义版本号（覆盖 `Cargo.toml` 版本并写入 Windows `VERSIONINFO`） |
 | `DELTA_SOURCE_FINGERPRINT` | 打包器注入的源码指纹（未打包源码构建为 `source`） |
 

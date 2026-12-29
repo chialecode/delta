@@ -17,18 +17,17 @@ fn main() {
     let identity = std::env::var("DELTA_IDENTITY").unwrap_or_else(|_| {
         match std::env::var("DELTA_CHANNEL").as_deref() {
             Ok("release") => "delta".into(),
-            Ok("dev") => "delta-dev".into(),
-            _ => "delta-dev".into(),
+            _ => "delta-sandbox".into(),
         }
     });
     let display = match identity.as_str() {
         "delta" => "DELTA",
-        "delta-dev" => "DELTA Dev",
+        "delta-sandbox" => "DELTA Sandbox",
         "delta-test" => "DELTA Test",
         "delta-dev-test" => "DELTA Dev Test",
         other => panic!("unknown DELTA_IDENTITY '{other}'"),
     };
-    let icon = if identity.starts_with("delta-dev") {
+    let icon = if identity.starts_with("delta-dev") || identity == "delta-sandbox" {
         "assets/icon-dev.ico"
     } else {
         "assets/icon.ico"

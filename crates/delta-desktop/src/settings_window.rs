@@ -602,7 +602,7 @@ fn render_data_and_about_category(state: WorkspaceState, t: Theme) -> impl IntoE
         .to_string();
     let channel_label = match BuildChannel::current() {
         BuildChannel::Release => "正式版 (release)",
-        BuildChannel::Dev => "开发版 (dev)",
+        BuildChannel::Dev => "隔离测试",
         BuildChannel::Source => "源码构建 (source)",
     };
     let storage_status = state.data_dir.with(|dir| match dir {
@@ -704,8 +704,7 @@ fn render_data_and_about_category(state: WorkspaceState, t: Theme) -> impl IntoE
                 .px_4()
                 .child(card_title().child("关于应用"))
                 .child(
-                    card_description()
-                        .child("纯 Rust NSH 桌面外壳，正式版与开发版严格按通道隔离本地数据。"),
+                    card_description().child("纯 Rust NSH 桌面外壳，正式资料与源码沙箱独立存放。"),
                 ),
         )
         .child(

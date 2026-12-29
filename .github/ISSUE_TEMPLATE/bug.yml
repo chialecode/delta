@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: 版本与通道
-      description: “设置 › 关于”里的版本号与通道（delta / delta-dev）。
+      description: “设置 › 关于”里的版本号。
   - type: textarea
     id: logs
     attributes:

@@ -37,12 +37,15 @@ fn main() {
     if let Ok(identity) = std::env::var("DELTA_IDENTITY") {
         let expected = match identity.as_str() {
             "delta" => "release",
-            "delta-dev" | "delta-test" | "delta-dev-test" => "dev",
+            "delta-test" | "delta-dev-test" => "dev",
             other => panic!("unknown DELTA_IDENTITY '{other}'"),
         };
         if channel.as_deref() != Some(expected) {
             panic!("DELTA_IDENTITY '{identity}' requires DELTA_CHANNEL={expected}");
         }
+    }
+    if channel.as_deref() == Some("dev") && std::env::var_os("DELTA_IDENTITY").is_none() {
+        panic!("DELTA_CHANNEL=dev is reserved for isolated test identities");
     }
     if let Ok(fingerprint) = std::env::var("DELTA_SOURCE_FINGERPRINT") {
         if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {

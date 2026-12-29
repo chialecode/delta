@@ -594,7 +594,7 @@ fn run_ui_smoke(data_dir: &Path, entry_started: Instant) -> Result<Value, ErrorE
     let identity = InstallIdentity::current();
     let display_name = identity
         .map(InstallIdentity::display_name)
-        .unwrap_or("DELTA Dev")
+        .unwrap_or("DELTA Sandbox")
         .to_string();
     let app_id = identity
         .map(InstallIdentity::app_user_model_id)
@@ -1205,7 +1205,7 @@ pub fn run_desktop_entrypoint() -> ExitCode {
     let background = has_flag("--background");
     let display_name = identity
         .map(InstallIdentity::display_name)
-        .unwrap_or("DELTA Dev")
+        .unwrap_or("DELTA Sandbox")
         .to_string();
     let app_id = identity
         .map(InstallIdentity::app_user_model_id)

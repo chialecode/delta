@@ -1632,7 +1632,7 @@ fn case_a04(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
     ))
 }
 
-/// M3-A-06: `install-dev` (through the real CLI, `--test-identity` = `delta-dev-test`).
+/// M3-A-06: `install-test` (through the real CLI, `--test-identity` = `delta-dev-test`).
 fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelope> {
     let identity = InstallIdentity::DevTest;
     let data = gate.data_dir(identity);
@@ -1650,7 +1650,7 @@ fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
         let result = run_quiet_command_with_timeout(
             cli.as_os_str(),
             [
-                "install-dev".to_string(),
+                "install-test".to_string(),
                 "--test-identity".into(),
                 "--package".into(),
                 package.display().to_string(),
@@ -1680,12 +1680,12 @@ fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
         let result = install_dev(gate, &package.setup_path, name)?;
         ensure(
             result.status_code != Some(0) && result.stderr.contains(code),
-            format!("install-dev did not refuse with {code}"),
+            format!("install-test did not refuse with {code}"),
         )?;
         ensure(
             installed_version(identity).as_deref() == Some(packages.dev_test_v1.version.as_str())
                 && delta_app::identity_is_running(identity),
-            "a refused install-dev changed the installation or stopped the app",
+            "a refused install-test changed the installation or stopped the app",
         )?;
     }
     // Save the v1 Start-menu shortcut bytes before removing both shortcuts so we can verify
@@ -1700,7 +1700,7 @@ fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
     // The user removed both shortcuts: a dev-like silent over-install makes the desktop one again
     // (the sign of a new build) and no Start-menu one.
     remove_test_shortcuts(identity)?;
-    let result = install_dev(gate, &packages.dev_test_v2.setup_path, "a06-install-dev")?;
+    let result = install_dev(gate, &packages.dev_test_v2.setup_path, "a06-install-test")?;
     let receipt: Value = serde_json::from_str(result.stdout.trim()).unwrap_or(Value::Null);
     ensure(
         result.status_code == Some(0)
@@ -1710,7 +1710,7 @@ fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
             && receipt["background"] == true
             && receipt["newVersion"] == packages.dev_test_v2.version.as_str()
             && receipt["verifiedRegistryVersion"] == packages.dev_test_v2.version.as_str(),
-        format!("install-dev failed: {}", result.stderr.trim()),
+        format!("install-test failed: {}", result.stderr.trim()),
     )?;
     ensure(
         has_shortcut(desktop_shortcut(identity)) && !has_shortcut(shortcut(identity)),
@@ -1757,7 +1757,7 @@ fn case_a06(gate: &mut Gate, packages: &Packages) -> Result<String, ErrorEnvelop
     ensure(
         after.settings.contains_key("settings/seed.json")
             && after.settings.contains_key("settings/layout.json"),
-        "shell settings changed by install-dev",
+        "shell settings changed by install-test",
     )?;
     verify_identity_binary(
         &install_dir(identity)

@@ -1,9 +1,8 @@
 //! Installed application identities, versions and build information (`S-26`, `S-27`).
 //!
-//! A compiled binary carries exactly one identity. `delta` and `delta-dev` are the user's
-//! release and development channels; `delta-test` and `delta-dev-test` exist only for gates
-//! so installers can be exercised for real without touching the developer's installations.
-//! Source builds (`cargo run` / `cargo test`) have no install identity.
+//! The supported installer is `delta`. The retired identity is still decoded for migration
+//! checks. Test identities use their own storage, shortcuts and processes.
+//! Source builds have no install identity.
 
 use crate::paths::BuildChannel;
 use semver::Version;
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub enum InstallIdentity {
     /// `delta`: the official release channel.
     Release,
-    /// `delta-dev`: the developer's local development channel.
+    /// `delta-dev`: retired identity for old manifests and isolation checks.
     Dev,
     /// `delta-test`: release-like identity used only by gates (loopback update source allowed).
     Test,
@@ -36,14 +35,13 @@ impl InstallIdentity {
     }
 
     /// The identity compiled into this binary. Explicit `DELTA_IDENTITY` wins; otherwise
-    /// `DELTA_CHANNEL=release|dev` maps to `delta|delta-dev`; source builds have none.
+    /// only a release build defaults to an installed identity.
     pub fn current() -> Option<Self> {
         match option_env!("DELTA_IDENTITY") {
             Some(raw) => Self::parse(raw),
             None => match BuildChannel::current() {
                 BuildChannel::Release => Some(Self::Release),
-                BuildChannel::Dev => Some(Self::Dev),
-                BuildChannel::Source => None,
+                BuildChannel::Dev | BuildChannel::Source => None,
             },
         }
     }
