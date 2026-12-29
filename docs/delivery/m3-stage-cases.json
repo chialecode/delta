@@ -248,7 +248,7 @@
         "Uninstall DELTA Dev from Apps & features."
       ],
       "expected": "Both install and run side by side; SmartScreen behaviour recorded; uninstalling one channel keeps the other and both data roots.",
-      "evidence": "needs-user issue #19 (H-03)"
+      "evidence": "Local verification record H-03"
     },
     {
       "id": "M3-M-02",
@@ -268,7 +268,7 @@
         "Observe the update-ready flow, busy confirmation, pre-update backup and restart window/tray state restoration."
       ],
       "expected": "Wording, timing and the restart are clear; no data loss; the user can disable automatic checks.",
-      "evidence": "needs-user issue #20 (H-04)"
+      "evidence": "Local verification record H-04"
     },
     {
       "id": "M3-L-01",
