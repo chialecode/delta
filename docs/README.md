@@ -1,6 +1,8 @@
 # DELTA 文档导航
 
-基线：2026-09-26；D-43 纯 Rust NSH 底座重建与首期 3 区 K 线图表/数据工作台：2026-12-13（[D-43](decisions/confirmed-decisions.md#d-43) / [ADR-0004](decisions/0004-nsh-clean-shell.md)）。文档按受众拆分为**用户与运维文档**和**架构与开发正本**两层；active 设计与需求正本不代表全部产品业务功能均已实现。实际实现状态以 `main` 代码、[逐需求追踪](delivery/traceability.json)与[证据](evidence/README.md)为准；进行中的工作见 Issues，需要用户本人处理的事项见 `needs-user` issue。
+[本地待办、设计取舍与流程试验](dev-rules/worklog.md)随代码交接。
+
+基线：2026-09-26；D-43 纯 Rust NSH 底座重建与首期 3 区 K 线图表/数据工作台：2026-12-13（[D-43](decisions/confirmed-decisions.md#d-43) / [ADR-0004](decisions/0004-nsh-clean-shell.md)）。文档按受众拆分为**用户与运维文档**和**架构与开发正本**两层；active 设计与需求正本不代表全部产品业务功能均已实现。实际实现状态以 `local` 代码、[逐需求追踪](delivery/traceability.json)与[证据](evidence/README.md)为准；进行中的工作和待用户处理的事项见[工作记录](dev-rules/worklog.md)。
 
 ## 用户与运维文档
 
@@ -15,11 +17,11 @@
 
 ## 架构与开发正本
 
-首次接手开发或 AI Agent 协作最短路径：根 [AGENTS](../AGENTS.md) → [项目关键事实](project-baseline.md) → [开发流程](dev-rules/development-workflow.md) → 对应的 issue。按变更触发读专题，不要求每次全量阅读。
+首次接手开发或 AI Agent 协作最短路径：根 [AGENTS](../AGENTS.md) → [项目关键事实](project-baseline.md) → [开发流程](dev-rules/development-workflow.md) → [工作记录](dev-rules/worklog.md)。按变更触发读专题，不要求每次全量阅读。
 
 | 专题 | 正本 | 管理内容 |
 | --- | --- | --- |
-| 协作 | [开发流程](dev-rules/development-workflow.md)、[Git](dev-rules/git-workflow.md)、[门禁](dev-rules/quality-gates.md)、[审核](../REVIEW.md)、[教训](../LESSONS.md) | issue → 小 PR → CI 与独立审查 → 合并、找用户的时机、每周维护 |
+| 协作 | [开发流程](dev-rules/development-workflow.md)、[Git](dev-rules/git-workflow.md)、[门禁](dev-rules/quality-gates.md)、[审核](../REVIEW.md)、[教训](../LESSONS.md) | 本地整合 → CI 与独立审查 → 合并、找用户的时机、每周维护 |
 | 本地资料 | [本地文件与参考](dev-rules/local-files-and-references.md) | 忽略目录、本机参考的边界 |
 | 治理 | [政策](governance/documentation-policy.md) | 权威分层、Gen-2 自动化目录治理、更新/冲突/归档 |
 | 产品 | [原则](product-rules/core-product-principles.md)、[需求](requirements/product-requirements.md) | 长期行为、FR/NFR、阶段范围 |
@@ -35,6 +37,6 @@
 
 ## 维护约定
 
-保留稳定 FR/NFR/AC。需求、设计、验收和证据随行为变化同步；关键决定同轮回写。候选与正式依赖锁分开，录制模拟与真实在线服务验证分开。需求、缺陷、后续迭代与用户事项在 Issues；上游与开源适配缺口在上游事项台账。
+保留稳定 FR/NFR/AC。需求、设计、验收和证据随行为变化同步；关键决定同轮回写。候选与正式依赖锁分开，录制模拟与真实在线服务验证分开。需求、缺陷、后续迭代与用户事项在[工作记录](dev-rules/worklog.md)；上游与开源适配缺口在上游事项台账。
 
 机械检查：`python -B scripts/check_docs.py`；不代表产品实现或人工验收通过。

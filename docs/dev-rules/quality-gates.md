@@ -23,17 +23,17 @@
   - 文档检查、`git diff --check`、`cargo fmt --check`；
   - 改动涉及 `scripts/`、工作流/模板/策略、许可文件或图标资源时跑 Python 脚本单测（未改图标生成器或图标资源时跳过 `test_generate_icon.py`，`--all` 全跑）；
   - 对自上次提交以来（或 `--base <ref>` 的 `merge-base` 与工作树合集）改动过的 crate 及其反向依赖跑 `clippy --all-targets -D warnings` 与 `cargo test --locked`（各库 crate 已在 `Cargo.toml` 关闭空 doctest，`delta` 二进制已关闭空测试目标）。改了 `Cargo.toml`、`Cargo.lock`、工具链、夹具、许可文件，或受影响子集与 dev-feature 扩展不匹配，或 `--base` 不可解析 / 加 `--all` 时，自动覆盖 `--workspace`。
-- 远端 CI [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 在 job 内运行 `quick_gate.py --ci-scope`（不在 `on:` 配 `paths:`，确保 `repository-quality` 必报）：纯文档改动仅跑文档/空白检查，仅改脚本/模板/`release.yml` 时加跑 Python 脚本单测并跳过 Rust，其余（含 Rust、`ci.yml`、许可、未知路径或基线不可用）跑全量检查。每周 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) 按 Option A 比对 `main` `HEAD`：无新提交的静默周只跑 Linux `idle-audit`（文档、空白、脚本单测、`deps.py --audit`），有新提交或手动 `workflow_dispatch` 时先跑 `deps.py --audit` 快速失败再执行完整 Windows 构建、演练与签名校验。
+- [远端 CI](../../.github/workflows/ci.yml) 仅手动触发，按需运行 `repository-quality`。本地执行同类验证并记录真实结果。
 - 快速门禁超过 300 秒会提示；它不写证据，不能代替整套 `verify-stage`。
-- PR 里写清楚：跑了哪一级门禁、对应哪个源码指纹；跑过整套门禁的，之后的修改用快速门禁验证了什么。
+- 交付时写清楚：跑了哪一级门禁、对应哪个源码指纹；跑过整套门禁的，之后的修改用快速门禁验证了什么。
 
-<a id="dependencies"></a>**依赖盘点（D-35、D-38、[D-44](../decisions/confirmed-decisions.md#d-44)）。** 收到 Dependabot 新版本 PR 或[每周维护](development-workflow.md#weekly)时处理，结果写在对应 PR 里：
+<a id="dependencies"></a>**依赖盘点（D-35、D-38、[D-44](../decisions/confirmed-decisions.md#d-44)）。** 收到 Dependabot 新版本 PR 或[每周维护](development-workflow.md#weekly)时处理，结果写在[工作记录](worklog.md)中：
 
-1. **还开着的 Dependabot PR**：Cargo 兼容更新与 `rust-toolchain.toml` 小版本在本机拉取该分支跑通 `python scripts/quick_gate.py`（改了 `Cargo.lock` 或工具链时覆盖整个工作区）且 CI `repository-quality`（含 Rust 格式、Clippy 与全工作区测试）通过后按低风险合并；含不兼容（主版本）变化的，或 GitHub Actions 的更新（改的是 `.github/workflows/`），按[高风险](development-workflow.md#high-risk)加 `risk:high` 等用户合并；不采用的写明原因关闭。安全修复随时尽快处理，风险分级不变。
+1. **更新评估** 在本地核对依赖和工具链，兼容升级须通过相关门禁，主版本和 Actions 变更按高风险处理。
 2. **盘点** `python scripts/deps.py`：列出工作区直接依赖的 crates.io 包与 `rust-toolchain.toml` 的全部最新稳定版本（不设上游发布等待期，与 Dependabot 一致），分兼容（`cargo update -p` 可取）与不兼容（要改 `Cargo.toml`）。兼容的默认全部升级；不兼容的单独升级并跑回归，失败回退，在维护 PR 写明尝试的版本、失败命令与复查条件。工具链升级同时核对 `clippy`；同时复查 `OSS-13`/`OSS-14`（`nsh 0.8.2` 与 `nsh-longbridge` 上架进展）。
 3. **漏洞** `python scripts/deps.py --audit`：用 OSV（含 RustSec 数据库）查 `Cargo.lock` 里的全部 crates.io 包。有修复版本的先升级；确实无法修复或不适用的登记到 `scripts/deps-exceptions.json`，写明原因和复查日期 `reviewBy`，同时写进维护 PR。RustSec 的“停止维护”“不健全”类告警只列出，不算失败。
 4. **许可核查** `python scripts/collect_third_party_licenses.py --check`：核对全锁文件是否均落在 [15 项宽松许可白名单](architecture-and-open-source.md#license-whitelist)（含 D-43 新增的 `Apache-2.0 WITH LLVM-exception` 与 `CDLA-Permissive-2.0`）内且 `THIRD-PARTY-NOTICES.txt` 与当前锁文件一致。
-5. **发布前复跑**：发布正式版、跑整套 `verify-stage` 时一并复跑盘点、`--audit` 与许可检查；`--audit` 退出码 1（有未登记的漏洞或过期例外）时不发布。新版本没升只在 PR 里说明。
+5. **发布前复跑**：发布正式版、跑整套 `verify-stage` 时一并复跑盘点、`--audit` 与许可检查；`--audit` 退出码 1（有未登记的漏洞或过期例外）时不发布。新版本没升只在交付说明里说明。
 
 联网盘点与 `--audit` 需要访问 crates.io 索引、GitHub 发行记录与 OSV，跑不起来退出码 2，记为 not-run，不写成通过。快速门禁不包含这两项。
 
@@ -44,7 +44,7 @@
 3. **链接与锚点完整性**：内联相对链接、文件存在性与标题/显式 HTML 锚点有效（禁用引用式链接）；
 4. **`CLAUDE.md` 单行软指针**：`CLAUDE.md` 仅包含 `@AGENTS.md`；
 5. **需求与验收双向追溯**：[需求文档](../requirements/product-requirements.md) 的 65 项 FR/NFR、[实施路线](../engineering/delivery-plan.md) 的 33 项 AC 与 [traceability.json](../delivery/traceability.json) 双向完整映射，全部 `P0` 保持 `stage = "M2"`，且正本中引用的 `FR-*`/`NFR-*`/`AC-*` 编号均真实存在；
-6. **阶段用例清单校验**：自动扫描并校验 `docs/delivery/` 下全部现存的 `m[1-7]-stage-cases.json`（当前为 `m3-stage-cases.json`）字段与需求/AC 覆盖；存在阶段计划文件 `docs/delivery/stage-plan.md` 时再交叉校验工作包引用（D-38 后计划在 issue 里，该文件已退役）；
+6. **阶段用例清单校验**：自动扫描并校验 `docs/delivery/` 下全部现存的 `m[1-7]-stage-cases.json`（当前为 `m3-stage-cases.json`）字段与需求/AC 覆盖；存在阶段计划文件 `docs/delivery/stage-plan.md` 时再交叉校验工作包引用（D-38 后计划在工作记录里，该文件已退役）；
 7. **四项零依赖 CI 机械防漂移守卫**：① **工具链锁文件一致**（读取 `rust-toolchain.toml` 锁定版本，断言 `README.md` 与 `README.en.md` 精确匹配）；② **Schema 版本守卫**（抽取 `crates/**/src/**/*.rs` 中的现行 `*SCHEMA_VERSION` 常量如 `BACKUP_SCHEMA_VERSION` / `LAYOUT_SCHEMA_VERSION`，校验文档引用与代码一致）；③ **反幽灵依赖守卫**（禁止 `README.md` / `README.en.md` 现行技术栈肯定性宣称已退役的 `GPUI`、`delta-model` 或 `delta-core`）；④ **双语 `README.md` ↔ `README.en.md` 对齐**（校验二级标题 `## ` 数量一致、顶部互链切换器、磁盘 `docs/assets/*` 图片集合完全一致，以及 `README.en.md` 中全部纯中文 `docs/` 链接带 `(zh-CN)` 标识）；
 8. **公开内容与秘密/本机路径/同级仓防泄露门禁**：扫描工作树（跟踪文件与未忽略的未跟踪文件），拦截本机绝对路径（Windows 盘符路径或 Unix 用户目录路径）、私钥/API Token、内嵌凭据 URL、动态发现的参考/同级仓库名以及禁止入库的 `.env`/`.sqlite`/`.db` 等敏感文件。
 
@@ -73,7 +73,7 @@
 
 - 所有测试、HTTP 请求和后台任务必须设置显式超时与资源上限，严禁无界等待或无限重试。
 - 测试使用系统 TEMP 下的隔离目录；stage gate 把 `DELTA_DATA_DIR`、`DELTA_DOCUMENTS_DIR` 与 `LOCALAPPDATA` 指向本次临时根，结束检查门禁根与本次新建的已知测试目录是否残留。真实 `LOCALAPPDATA/delta[-dev]` 只观察目录元数据与安装文件哈希，不能读写或修改真实通道数据（D-26，见 [安装与数据位置](data-and-security.md#install-and-data-locations)）。
-- 机器可读验证报告与原始日志输出至忽略目录 `.local/reports/m3/`，仅将脱敏摘要写进 PR 或 `docs/evidence/` 下带日期的报告。
+- 机器可读验证报告与原始日志输出至忽略目录 `.local/reports/m3/`，仅将脱敏摘要写进交付说明或 `docs/evidence/` 下带日期的报告。
 - 每条命令保存 stdout/stderr/退出码/是否超时，持有独立 Windows Job，退出或超时后先收口后代进程再回收输出管道。报告绑定 Rust/Cargo/工具链/夹具/检查器/`docs/delivery/m3-stage-cases.json` 源码 SHA-256，执行后核对未变。结果状态只用 `passed`/`failed`/`blocked`/`not-run`。
 
 <a id="foreground-quiet"></a>
@@ -104,6 +104,6 @@
 
 | 判断 | 必须满足的条件 |
 | --- | --- |
-| 实现完成 | 对应 issue 的全部可执行范围与自动检查通过，无工程缺口转交用户 |
-| 独立审查通过 | 非作者按 [REVIEW](../../REVIEW.md) 核对实际 diff、代码、测试与边界，阻断问题为零；高风险 PR 先安装本机开发版再等用户实测与合并（D-38 / D-40） |
-| 真实机器与私有配置验收 | 干净 Windows 机器（旧记录 19）、更新体验（旧记录 20）及未来真实私有账户/Key 在 `needs-user` issue 独立验证；未测前保持 not-run，不冒充已通过 |
+| 实现完成 | 对应任务 的全部可执行范围与自动检查通过，无工程缺口转交用户 |
+| 独立审查通过 | 非作者按 [REVIEW](../../REVIEW.md) 核对实际 diff、代码、测试与边界，阻断问题为零。高风险变更经隔离验证后交用户确认 |
+| 真实机器与私有配置验收 | 干净 Windows 机器（旧记录 19）、更新体验（旧记录 20）及未来真实私有账户/Key 需独立验证，待实测项写入[工作记录](worklog.md)；未测前保持 not-run，不冒充已通过 |

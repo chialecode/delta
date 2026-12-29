@@ -226,13 +226,12 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             r"(?ms)^concurrency:\n  group:\s*release-build-check\n  cancel-in-progress:\s*false\s*$",
         )
 
-        # Triggers ONLY schedule (Monday 00:00 UTC) and bare workflow_dispatch (no inputs/publish).
+        # Only a manual check, without inputs or publication.
         on_match = re.search(r"(?ms)^on:\n(.*?)\npermissions:", text)
         self.assertIsNotNone(on_match, "missing top-level `on:` section before `permissions:`")
         on_body = on_match.group(1)
         trigger_keys = re.findall(r"(?m)^  ([a-z0-9_-]+):", on_body)
-        self.assertEqual(set(trigger_keys), {"schedule", "workflow_dispatch"})
-        self.assertRegex(on_body, r'(?m)^    - cron:\s*["\']0 0 \* \* 1["\']\s*$')
+        self.assertEqual(trigger_keys, ["workflow_dispatch"])
         self.assertRegex(on_body, r"(?m)^  workflow_dispatch:\s*$")
         self.assertNotRegex(on_body, r"(?m)^\s*(inputs|publish|push|pull_request|pull_request_target):")
 

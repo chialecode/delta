@@ -3,7 +3,7 @@
 > [!NOTE]
 > **D-43 重建基线（2026-12-08）**：项目已按 [D-43](../decisions/confirmed-decisions.md#d-43)（旧记录 64）与 [ADR-0004](../decisions/0004-nsh-clean-shell.md) 放弃前期基于 GPUI 的 M1/M2/M4/M5 业务代码，改由纯 Rust `longbridge/nsh` + `longbridge/nsh-longbridge` 从干净空白桌面页逐步重建。当前活跃基线为 **干净 NSH 桌面外壳 + 保留的 M3 Windows 安装、更新、托盘与静音门禁**；下述 M1、M2、M4、M5、M6、M7 业务里程碑已重置为待逐步重建的目标阶段，历史 M1～M5 阶段报告仅保留在 `docs/evidence/` 作为 `reference`。全部 33 项 `AC-01`～`AC-33` 验收样本编号保持稳定不变。
 
-版本 2.0 · 2026-12-08 · 总体产品目标仍覆盖 **数据底座与账本核心（M1）→ 资产复盘桌面应用与 AI 证据问答（M2）→ Windows 安装、更新与干净外壳基线（M3，当前生效）→ K 线训练（M4）→ 训练工作台（M5）→ 策略研究（M6）→ 扩展（M7）**。进行中的工作见 Issues；实际需求状态以 [traceability.json](../delivery/traceability.json) 为准；前期历史阶段报告见 [证据索引](../evidence/README.md)。
+版本 2.0 · 2026-12-08 · 总体产品目标仍覆盖 **数据底座与账本核心（M1）→ 资产复盘桌面应用与 AI 证据问答（M2）→ Windows 安装、更新与干净外壳基线（M3，当前生效）→ K 线训练（M4）→ 训练工作台（M5）→ 策略研究（M6）→ 扩展（M7）**。进行中的工作见 [工作记录](../dev-rules/worklog.md)；实际需求状态以 [traceability.json](../delivery/traceability.json) 为准；前期历史阶段报告见 [证据索引](../evidence/README.md)。
 
 ## 1. 交付方式与阶段重排原则
 

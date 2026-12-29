@@ -1,6 +1,6 @@
 # 仓库地图
 
-当前实际目录以 `main` 上的现场文件为准。项目已按 [D-43](../decisions/confirmed-decisions.md#d-43)（旧记录 64）与 [ADR-0004](../decisions/0004-nsh-clean-shell.md) 剥离前期基于 GPUI 的 M1/M2/M4/M5 业务代码，收敛为纯 Rust NSH 干净桌面外壳 + 保留的 M3 安装/更新/托盘/静音门禁 3-crate 基线；前期 M1～M5 阶段报告保留在 `docs/evidence/` 作为历史 `reference`，进行中的工作见 Issues。
+当前实际目录以 `local` 上的现场文件为准。项目已按 [D-43](../decisions/confirmed-decisions.md#d-43)（旧记录 64）与 [ADR-0004](../decisions/0004-nsh-clean-shell.md) 剥离前期基于 GPUI 的 M1/M2/M4/M5 业务代码，收敛为纯 Rust NSH 干净桌面外壳 + 保留的 M3 安装/更新/托盘/静音门禁 3-crate 基线；前期 M1～M5 阶段报告保留在 `docs/evidence/` 作为历史 `reference`，进行中的工作见 [工作记录](worklog.md)。
 
 | 已有路径 | 责任 |
 | --- | --- |

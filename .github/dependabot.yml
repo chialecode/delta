@@ -1,7 +1,5 @@
 version: 2
-# Version updates check daily without waiting after upstream releases, matching
-# `python scripts/deps.py`. Risk tiers are in
-# docs/dev-rules/quality-gates.md#dependencies.
+# Version update PRs are disabled. Keep ecosystem settings for manual reactivation.
 updates:
   - package-ecosystem: cargo
     directory: /
@@ -9,7 +7,7 @@ updates:
       interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     rebase-strategy: disabled
     groups:
       compatible:
@@ -24,7 +22,7 @@ updates:
       interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: disabled
     commit-message:
       prefix: chore(toolchain)
@@ -34,7 +32,7 @@ updates:
       interval: daily
       time: "02:00"
       timezone: Asia/Shanghai
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     rebase-strategy: disabled
     groups:
       actions:

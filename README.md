@@ -10,9 +10,9 @@
 无需浏览器内核或外部运行库，桌面界面与内置命令行共用同一套本地数据集。<br>
 所有行情数据、画线标注与加密凭据留在你的电脑上，零账号、零遥测。
 
-[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/delta/ci.yml?label=CI&color=111111)](本地工程记录) ![Windows](https://img.shields.io/badge/Windows_10%2F11-0078D4?logo=windows&logoColor=white)
+[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE) ![Windows](https://img.shields.io/badge/Windows_10%2F11-0078D4?logo=windows&logoColor=white)
 
-**[快速开始](#快速开始)** &nbsp;·&nbsp; **[上手指南](docs/guides/quick-start.md)** &nbsp;·&nbsp; **[参考文档](docs/reference/cli-and-packaging.md)** &nbsp;·&nbsp; **[更新日志](CHANGELOG.md)** &nbsp;·&nbsp; **讨论区** &nbsp;·&nbsp; **简体中文** · [English](README.en.md)
+**[快速开始](#快速开始)** &nbsp;·&nbsp; **[上手指南](docs/guides/quick-start.md)** &nbsp;·&nbsp; **[参考文档](docs/reference/cli-and-packaging.md)** &nbsp;·&nbsp; **[更新日志](CHANGELOG.md)** &nbsp;·&nbsp; **简体中文** · [English](README.en.md)
 
 <br>
 
@@ -43,8 +43,7 @@
 **1 · 获取并启动**。当前仓库处于业务重建期，尚无公开预构建发布包，直接从源码编译即可启动桌面工作台：
 
 ```powershell
-git clone 本地工程记录
-cd delta
+# 在本地仓库根目录执行
 cargo run -p delta-desktop --bin delta
 ```
 
@@ -125,6 +124,6 @@ cargo run -p delta-cli -- kline read --symbol BTC-USDT --market spot --timeframe
 <a id="许可"></a>
 ## 社区与许可证
 
-有问题、使用反馈或功能建议，欢迎到 **GitHub Discussions** 交流；参与贡献请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+本地开发与审查流程见[贡献指南](CONTRIBUTING.md)。敏感问题请按[安全说明](SECURITY.md)私下报告。
 
 本项目自有源码与文档采用 **[MIT](LICENSE)** 许可证，第三方开源依赖声明见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)。代码许可不授予任何行情数据的使用或再分发权，数据来源条款见 [技术选型](docs/engineering/technology-selection.md)。

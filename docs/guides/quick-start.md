@@ -11,11 +11,9 @@
 | **Python** | `3.12+`（仅标准库） | 仅用于仓库门禁、NSIS 拉取与截图校验脚本；应用运行时零 Python 依赖 |
 | **NSIS** | `3.13`（按需本地打包时拉取） | 固定版本安装器编译器，由 `scripts/fetch_nsis.py` 校验 SHA-256 自动解压至 `.local/tools/nsis-3.13/` |
 
-克隆仓库并建议在当前 PowerShell 会话中限制并行构建与关闭增量缓存（控制内存与 `target/` 体积）：
+建议在仓库根目录的当前 PowerShell 会话中限制并行构建与关闭增量缓存（控制内存与 `target/` 体积）：
 
 ```powershell
-git clone 本地工程记录
-cd delta
 $env:CARGO_BUILD_JOBS = '4'
 $env:CARGO_INCREMENTAL = '0'
 ```
@@ -64,9 +62,10 @@ cargo run -p delta-cli -- kline read --symbol BTC-USDT --market spot --timeframe
 
 ```powershell
 python -B scripts/fetch_nsis.py                                    # 校验 SHA-256 并解压 NSIS 3.13 至 .local/tools/nsis-3.13/
-cargo run -p delta-cli -- package-build                            # 编译 delta-dev 安装包至 dist/delta-dev-setup-<版本>-x64.exe
-cargo run -p delta-cli -- install-dev                              # 静默安装/升级本机 delta-dev 并以 --background 启动到托盘
+python scripts/local_install.py install                            # 从干净的 local 检查并更新已安装的 delta-dev
 ```
+
+全新环境先确认已无旧安装和资料，再从干净的 `local` 依次运行 `cargo run -p delta-cli -- package-build` 和 `cargo run -p delta-cli -- install-dev`。核对启动后运行 `python scripts/local_install.py init` 建立基线。
 
 关键行为说明：
 
@@ -79,7 +78,7 @@ cargo run -p delta-cli -- install-dev                              # 静默安�
 
 DELTA 明确分离 **Windows 系统级代码签名** 与 **应用内更新签名校验**：
 
-- **SmartScreen 提示**：当前本地或预发布构建的 NSIS 安装包没有商业 Authenticode 代码签名（跟踪 旧记录 17）。双击安装时如触发 Windows SmartScreen 警告，请先核对安装包来源与 `*.package.json` 旁车文件中的 SHA-256，确认可信后再放行。
+- **SmartScreen 提示**：当前本地或预发布构建的 NSIS 安装包没有商业 Authenticode 代码签名。双击安装时如触发 Windows SmartScreen 警告，请先核对安装包来源与 `*.package.json` 旁车文件中的 SHA-256，确认可信后再放行。
 - **Ed25519 在线更新校验**：正式版（`delta`）在线更新独立使用编译内置公钥（`crates/delta-app/src/release-signing-key.json`）校验 `latest.json` 与 `*.sig` 的 `delta-update-v1` 签名、版本号、文件大小、SHA-256 及通道匹配；`delta-dev` 与源码构建不联网检查更新。
 - **本地验证与隔离演练**：
 

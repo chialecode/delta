@@ -1,25 +1,7 @@
 name: Release Build Check
 
-# Weekly release build, signing, and verification workflow for DELTA (Issue #55).
-# - Triggers ONLY on Monday 00:00 UTC (08:00 Beijing time) schedule and bare workflow_dispatch.
-#   Never runs on branch pushes, PRs, or fork events.
-# - Restricted to refs/heads/main on every job; the remote `release` environment also restricts
-#   deployment branches to `main`.
-# - Top-level permissions are empty; every job holds only read-only permissions (`contents: read`,
-#   plus `actions: read` on `plan` only so it can compare `main` HEAD against prior successful runs).
-# - Option A HEAD-changed gate: `workflow_dispatch` ALWAYS runs full `check` + `build`; scheduled
-#   Monday runs compare `main` HEAD against the latest prior successful `release.yml` run (failing
-#   open to full `check` + `build` on missing history or API error). Idle weeks run fast Linux
-#   `idle-audit` (docs, whitespace, script tests, OSV `deps.py --audit`) and skip Windows build.
-# - Active weeks fail-fast on `deps.py --audit` before Rust compilation, sign the official-channel
-#   NSIS installer inside the `release` environment, verify the bundle and tamper rejection, and
-#   upload the signed bundle as a 7-day workflow artifact without creating any GitHub Release or tag.
-# - Signing secret `UPDATE_SIGNING_KEY_PEM` lives in the `release` environment and is read ONLY in
-#   the signing step of `build`, written to a random RUNNER_TEMP file, removed from the environment
-#   before invoking `delta-cli`, and deleted in `finally`.
+# Manual verification on main. Signing, artifact retention and read-only permissions are enforced below.
 on:
-  schedule:
-    - cron: "0 0 * * 1"
   workflow_dispatch:
 
 permissions: {}

@@ -287,9 +287,7 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
         conc_text = "\n".join(self.ci_blocks["concurrency"][1:])
         self.assertIn("github.event_name == 'pull_request'", conc_text)
 
-        on_text = "\n".join(self.ci_blocks["on"][1:])
-        self.assertNotRegex(on_text, r"\bpaths(?:-ignore)?\s*:")
-        self.assertIn("pull_request:", on_text)
+        self.assertEqual(self.ci_blocks["on"][1:], ["  workflow_dispatch:"])
 
         checkout_steps = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
         self.assertEqual(len(checkout_steps), 1)
@@ -321,28 +319,7 @@ class WorkflowAndPolicyContractTests(unittest.TestCase):
         self.assertEqual(conc_map.get("group"), "release-build-check")
         self.assertEqual(conc_map.get("cancel-in-progress"), "false")
 
-        on_lines = self.rel_blocks["on"][1:]
-        triggers: dict[str, list[str]] = {}
-        cur: str | None = None
-        for line in on_lines:
-            indent = len(line) - len(line.lstrip(" "))
-            stripped = line.strip()
-            if indent == 2 and ":" in stripped:
-                k, _, rest = stripped.partition(":")
-                cur = k.strip()
-                triggers[cur] = [rest.strip()]
-            elif cur is not None:
-                triggers[cur].append(line)
-
-        self.assertEqual(set(triggers.keys()), {"schedule", "workflow_dispatch"})
-        self.assertEqual(triggers["workflow_dispatch"], [""])
-        self.assertNotIn("inputs:", "\n".join(on_lines))
-        crons = [
-            _unquote(m.group(1))
-            for sline in triggers["schedule"][1:]
-            if (m := re.match(r"^\s*-\s*cron:\s*(.+)$", sline))
-        ]
-        self.assertEqual(crons, ["0 0 * * 1"])
+        self.assertEqual(self.rel_blocks["on"][1:], ["  workflow_dispatch:"])
 
         self.assertEqual(set(self.rel_jobs.keys()), {"plan", "idle-audit", "check", "build"})
         allowed_perms = {

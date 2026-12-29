@@ -10,9 +10,9 @@
 No browser runtime or external dependencies to install; the desktop app and built-in CLI share one local dataset store.<br>
 Every candle, drawing, and encrypted credential stays on your machine — zero accounts, zero telemetry.
 
-[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/delta/ci.yml?label=CI&color=111111)](本地工程记录) ![Windows](https://img.shields.io/badge/Windows_10%2F11-0078D4?logo=windows&logoColor=white)
+[![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE) ![Windows](https://img.shields.io/badge/Windows_10%2F11-0078D4?logo=windows&logoColor=white)
 
-**[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Quick Start Guide (zh-CN)](docs/guides/quick-start.md)** &nbsp;·&nbsp; **[Reference (zh-CN)](docs/reference/cli-and-packaging.md)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; **Discussions** &nbsp;·&nbsp; [简体中文](README.md) · **English**
+**[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Quick Start Guide (zh-CN)](docs/guides/quick-start.md)** &nbsp;·&nbsp; **[Reference (zh-CN)](docs/reference/cli-and-packaging.md)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; [简体中文](README.md) · **English**
 
 <br>
 
@@ -40,11 +40,10 @@ Supports Windows 10 and Windows 11 (64-bit) with non-elevated per-user installat
 
 ## Quick Start
 
-**1 · Clone and launch**. DELTA is actively rebuilding its business modules with no prebuilt GitHub Releases yet — build and launch the desktop workbench straight from source:
+**1 · Run from source**. DELTA is actively rebuilding its business modules with no prebuilt GitHub Releases yet — build and launch the desktop workbench straight from source:
 
 ```powershell
-git clone 本地工程记录
-cd delta
+# From the repository root
 cargo run -p delta-desktop --bin delta
 ```
 
@@ -124,6 +123,6 @@ Release data lives locally under `%LOCALAPPDATA%\delta`, while dev installs and 
 
 ## Community & License
 
-Share questions, feedback, and ideas in **GitHub Discussions**; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to contribute.
+For local development and review, see [Contributing](CONTRIBUTING.md). Report sensitive issues privately as described in [Security](SECURITY.md).
 
 Own source code and documentation are licensed under **[MIT](LICENSE)**; third-party notices live in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt). The code license grants no market-data usage or redistribution rights; see [Technology Selection (zh-CN)](docs/engineering/technology-selection.md).
