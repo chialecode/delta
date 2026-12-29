@@ -2,7 +2,7 @@
 
 本文是当前 `main`（3 区纯 Rust NSH 工作台、OKX K 线图表进阶与双栏数据工作台 + M3 安全/打包基线）的命令行、环境变量、通道路径、本地行情存储、DPAPI 凭据、命名管道 IPC 与 NSIS/Ed25519 打包契约速查手册，全部条目均对齐 `crates/delta-desktop/src/`、`crates/delta-cli/src/` 与 `crates/delta-app/src/` 实际源码。
 
-## 1. 桌面端参数（`delta` / `delta-dev`）
+## 1. 桌面端参数（`delta`）
 
 | 参数 | 说明 |
 | --- | --- |
@@ -13,7 +13,7 @@
 | `--version` / `-V` | 输出 `<identity> <version> (<channel>)` |
 | `--help` / `-h` | 输出桌面端可用参数列表 |
 | `--restore-args <hex>` | 由安装器更新重启时传入，还原更新前的命令行参数（十六进制编码；非法输入返回退出码 `2`） |
-| `--verification-resident` | 门禁专用隐藏常驻验证模式，仅限测试身份（`delta-test` / `delta-dev-test`）或源码构建，正式版与 `delta-dev` 一律拒用（退出码 `2`） |
+| `--verification-resident` | 门禁专用隐藏常驻验证模式，仅限测试身份（`delta-test` / `delta-dev-test`）或源码构建，正式版与 `delta-sandbox` 一律拒用（退出码 `2`） |
 
 ## 2. 命令行工具子命令（`delta-cli`）
 
@@ -37,8 +37,8 @@
 | 子命令 | 用法与参数 | 说明 |
 | --- | --- | --- |
 | `credential` | `credential set\|get\|delete [--provider <p>] [--user <u>] [--prefix <delta-test-*>] [--stdin]` | 读写/删除数据目录内 DPAPI 加密凭据；`set` 强制要求 `--stdin`（拒绝 `--secret` 命令行传密，长度上限 16,384 字节），`get` 只返回不透明引用 `credential://<ns>:<provider>` 不回显明文；默认 `provider=tiingo`、`user=default` |
-| `package-build` | `package-build [--identity delta-dev\|delta-test\|delta-dev-test] [--version <v>] [--out-dir <dir>]` | 静态 CRT（`+crt-static`）Release 编译 + PE 导入表审查 + NSIS `3.13` 打包至 `dist/`（同时写出 `.package.json` 旁车并清理同身份旧包）；别名 `installer-build`；禁止直接构建 `delta` 正式包 |
-| `install-dev` | `install-dev [--package <setup.exe>] [--test-identity]` | 校验旁车哈希后静默安装/升级本机 `delta-dev`（加 `--test-identity` 指向 `delta-dev-test`）并经桌面壳脱离 Job Object 启动 `--background`，回执含 `sourceFingerprint` / `gitHeadSha` / `dirty` 并写入 `.local/reports/m3/install-dev/` |
+| `package-build` | `package-build --identity delta-test` | 为隔离测试构建安装包 |
+| `install-release` | `install-release --package <setup.exe>` | 验证已签名包与本机主线，安装并重新启动 |
 | `release-keygen` | `release-keygen [--key-file <file>]` | 生成正式版 Ed25519 私钥（默认 `%APPDATA%\delta-release\update-signing.key`）并提示同步更新 `crates/delta-app/src/release-signing-key.json` 与 `release-keys/release-signing-key.json`；拒绝覆盖已有文件，拒绝写进 Git 仓库内 |
 | `release-build` | `release-build --version 0.1.N [--key-file <file>] [--out-dir <dir>]` 或加 `--test-identity --key-file <tmp>` | 构建并签名正式版或测试身份发布包，输出 `*-setup-<ver>-x64.exe`、`latest.json` 与 `*.sig`；默认输出至 `.local/reports/m3/release` |
 | `release-verify` | `release-verify --dir <dir> --version 0.1.N` | 使用编译内置公钥验证签名发布包完整度、版本、哈希及篡改拒装行为 |
@@ -59,9 +59,8 @@
 | `DELTA_DATA_DIR` | `delta` / `delta-cli` | 覆盖应用数据根目录（低于 `--data-dir`，高于可执行文件同级 `.delta-portable` 标记与 `%LOCALAPPDATA%\<identity>`）；开发/源码构建仍禁止指向正式版目录 |
 | `DELTA_DOCUMENTS_DIR` | `delta` / `delta-cli` | 覆盖用户文档根目录（默认经 Win32 `SHGetKnownFolderPath(FOLDERID_Documents)` 解析），影响 `exports/` 与 `backups/` 默认路径 |
 | `DELTA_MAKENSIS` | `delta-cli package-build` / `release-build` | 显式指定 `makensis.exe` 路径（未设置时默认查找 `.local/tools/nsis-3.13/makensis.exe`） |
-| `DELTA_DEV_AUTO_INSTALL` | `delta-cli install-dev` | 设为 `0` 时跳过对真实 `delta-dev` 的自动安装并输出跳过回执（不影响 `delta-dev-test`） |
 | `DELTA_RELEASE_SIGNING_KEY` / `UPDATE_SIGNING_KEY_PEM` | `delta-cli release-build` | 发布签名私钥（支持 32 字节十六进制或 PKCS#8 Ed25519 PEM），仅正式发布未指定 `--key-file` 时生效；优先读 `UPDATE_SIGNING_KEY_PEM` |
-| `DELTA_UPDATE_SOURCE` / `DELTA_UPDATE_PUBLIC_KEY` | `delta-test` 更新演练 | 仅为门禁测试身份覆盖环回更新源 URL 与一次性测试公钥（正式版与开发版不可用） |
+| `DELTA_UPDATE_SOURCE` / `DELTA_UPDATE_PUBLIC_KEY` | `delta-test` 更新演练 | 仅为门禁测试身份覆盖环回更新源 URL 与一次性测试公钥（正式版不可用） |
 | `DELTA_GATE_JOBS` | `delta-cli verify-stage` | 控制完整门禁并发构建数 |
 | `DELTA_GATE_SKIP_MECHANICAL` | `delta-cli verify-stage` | 设为 `1` 时跳过部分前置机械步骤（仅调试门禁使用） |
 | `DELTA_TEST_ROOT` | Rust 单元/集成测试 | 重定向测试临时目录根路径（默认使用系统临时目录） |
@@ -74,7 +73,7 @@
 | 变量 | 说明 |
 | --- | --- |
 | `DELTA_CHANNEL` | 编译期通道：`release` 或 `dev`（未设置时默认为 `source`） |
-| `DELTA_IDENTITY` | 编译期身份：`delta`、`delta-dev`、`delta-test`、`delta-dev-test`（`build.rs` 强校验与 `DELTA_CHANNEL` 一致） |
+| `DELTA_IDENTITY` | 编译期身份：`delta`、`delta-sandbox`、`delta-test`、`delta-dev-test`（`build.rs` 强校验与 `DELTA_CHANNEL` 一致） |
 | `DELTA_VERSION` | 编译期语义版本号（覆盖 `Cargo.toml` 版本并写入 Windows `VERSIONINFO`） |
 | `DELTA_SOURCE_FINGERPRINT` | 打包器注入的源码指纹（未打包源码构建为 `source`） |
 
@@ -85,10 +84,9 @@
 | 身份 | 通道 | 安装目录（固定） | 应用数据目录（默认） | 可执行文件 | 互斥量 / 命名管道 | AUMID | 在线更新 |
 | --- | --- | --- | --- | --- | --- | --- | :---: |
 | `delta` | `release` | `%LOCALAPPDATA%\Programs\delta` | `%LOCALAPPDATA%\delta` | `delta.exe` / `delta-cli.exe` | `delta-instance` / `\\.\pipe\delta-control` | `delta.app` | GitHub Releases（Ed25519） |
-| `delta-dev` | `dev` | `%LOCALAPPDATA%\Programs\delta-dev` | `%LOCALAPPDATA%\delta-dev` | `delta-dev.exe` / `delta-dev-cli.exe` | `delta-dev-instance` / `\\.\pipe\delta-dev-control` | `delta.app.dev` | 否（本地 `install-dev`） |
 | `delta-test` | `dev` | `%LOCALAPPDATA%\Programs\delta-test` | `%LOCALAPPDATA%\delta-test` | `delta-test.exe` / `delta-test-cli.exe` | `delta-test-instance` / `\\.\pipe\delta-test-control` | `delta.app.test` | 仅环回测试源 |
 | `delta-dev-test` | `dev` | `%LOCALAPPDATA%\Programs\delta-dev-test` | `%LOCALAPPDATA%\delta-dev-test` | `delta-dev-test.exe` / `delta-dev-test-cli.exe` | `delta-dev-test-instance` / `\\.\pipe\delta-dev-test-control` | `delta.app.dev-test` | 否 |
-| 源码构建 | `source` | 未安装 | 默认同 `delta-dev`（建议 `DELTA_DATA_DIR` 隔离） | `delta.exe` / `delta-cli.exe` | 无安装身份互斥量（依赖 `delta.lock`） | `DELTA.DELTA.Source` | 否 |
+| 源码构建 | `source` | 未安装 | 默认同 `delta-sandbox`（建议 `DELTA_DATA_DIR` 隔离） | `delta.exe` / `delta-cli.exe` | 无安装身份互斥量（依赖 `delta.lock`） | `DELTA.DELTA.Source` | 否 |
 
 应用数据目录核心文件布局：
 

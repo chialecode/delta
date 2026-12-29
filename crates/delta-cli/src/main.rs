@@ -92,8 +92,8 @@ fn print_usage() {
          Subcommands:\n\
          - credential set|get|delete --provider <p> --user <u> --stdin [--prefix <pfx>]\n\
          - kline download|update|list|read|delete|symbols [--symbol BTC-USDT] [--market spot|swap] [--timeframe 15m] [--range 30d]\n\
-         - package-build [--identity delta-dev|delta-test|delta-dev-test] [--version <v>] [--out-dir <dir>] (installer in dist/; older ones of that identity removed)\n\
-         - install-dev [--package <setup.exe>] (default: newest delta-dev installer in dist/; always starts the app again with --background)\n\
+         - package-build --identity delta-test|delta-dev-test [--version <v>] [--out-dir <dir>] (installer in dist/; older ones of that identity removed)\n\
+         - install-release --package <signed-setup.exe> (verify and install on clean main, then start with --background)\n\
          - release-build --version 0.1.N [--key-file <file>] [--out-dir <dir>] | release-build --test-identity --key-file <throw-away key> (test rehearsal)\n\
          - release-verify --dir <release dir> --version 0.1.N (verify signed release bundle & tamper rejection with embedded public key)\n\
          - release-rehearse (isolated delta-test upgrade + tamper-rejection rehearsal with throw-away key)\n\
@@ -144,9 +144,9 @@ fn dispatch_cli(args: &[String]) -> Result<ExitCode, ErrorEnvelope> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        "package-build" | "installer-build" | "install-dev" | "release-build"
-        | "release-verify" | "release-rehearse" | "release-keygen" | "control"
-        | "update-test-source" | "__migrate-portable" => {
+        "package-build" | "installer-build" | "install-release" | "install-dev"
+        | "release-build" | "release-verify" | "release-rehearse" | "release-keygen"
+        | "control" | "update-test-source" | "__migrate-portable" => {
             let canonical = if sub == "installer-build" {
                 "package-build"
             } else {
@@ -464,11 +464,11 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                 },
             )?;
             let root = root()?;
-            let identity = require_identity(flags.one("--identity").unwrap_or("delta-dev"))?;
-            if identity == InstallIdentity::Release {
+            let identity = require_identity(&flags.required("package-build", "--identity")?)?;
+            if !identity.is_test() {
                 return Err(ErrorEnvelope::new(
                     "PACKAGE_IDENTITY",
-                    "release installers are produced only by release-build (signed, S-32)",
+                    "package-build is for isolated tests. Use release-build for the signed desktop package",
                     false,
                 ));
             }
@@ -493,9 +493,9 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
             }));
             Ok(ExitCode::SUCCESS)
         }
-        "install-dev" => {
+        "install-release" | "install-dev" => {
             let flags = ParsedFlags::parse(
-                "install-dev",
+                sub,
                 sub_args,
                 FlagSpec {
                     value_flags: &["--package"],
@@ -503,17 +503,28 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
                     ..Default::default()
                 },
             )?;
-            let expected = if flags.has("--test-identity") {
-                InstallIdentity::DevTest
-            } else {
-                InstallIdentity::Dev
+            let expected = match (sub, flags.has("--test-identity")) {
+                ("install-release", false) => InstallIdentity::Release,
+                ("install-dev", true) => InstallIdentity::DevTest,
+                _ => {
+                    return Err(ErrorEnvelope::new(
+                        "INSTALL_IDENTITY",
+                        "Use install-release for local delivery",
+                        false,
+                    ));
+                }
             };
             let root = root()?;
+            if expected == InstallIdentity::Release {
+                flags.required(sub, "--package")?;
+            }
             let package = match flags.one("--package") {
                 Some(package) => PathBuf::from(package),
                 None => installer::latest_package(&root.join(installer::DIST_DIR), expected)?,
             };
-            let log_dir = if root.join(installer::NSIS_TEMPLATE).is_file() {
+            let log_dir = if expected == InstallIdentity::Release {
+                root.join(".local/reports")
+            } else if root.join(installer::NSIS_TEMPLATE).is_file() {
                 root.join(".local/reports/m3/install-dev")
             } else {
                 package
@@ -535,7 +546,7 @@ fn installer_command(sub: &str, sub_args: &[String]) -> Result<ExitCode, ErrorEn
             let receipt = result.map_err(|failed| failed.error)?;
             print_json(&receipt);
             if let Some(guidance) = &receipt.guidance {
-                eprintln!("install-dev: {guidance}");
+                eprintln!("{sub}: {guidance}");
             }
             Ok(ExitCode::SUCCESS)
         }

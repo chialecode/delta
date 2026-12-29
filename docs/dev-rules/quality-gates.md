@@ -14,7 +14,7 @@
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace --locked`
-- `cargo run -p delta-cli -- verify-stage --stage M3 --plan-version 1.0 [--installer] [--ui-smoke]`（**当前活跃阶段门禁**）：默认执行文档、diff、格式、Clippy、工作区测试（含纯 Rust `nsh-testing::Headless` 无头测试）、`delta.nsi` 与身份契约检查及命名单元测试映射（`M3-A-01`/`02`/`07`）；`--installer` 需要固定版本的 NSIS 3.13（`python -B scripts/fetch_nsis.py`），构建四个测试身份安装包与一个测试签名发布，只真实静默安装/升级/卸载 `delta-test` / `delta-dev-test`（数据根在本次临时目录，校验 `settings/layout.json`、`settings/update.json`、哨兵文件与文件级更新前备份/恢复），全程采样可见与前台窗口，比对开发者 `delta` / `delta-dev` 安装文件哈希、HKCU 卸载键、开始菜单快捷方式与数据根目录树；`--ui-smoke` 运行 release `delta.exe --ui-smoke` 验证 NSH 隐藏窗口 0 可见窗口、零焦点抢占与 `build_info` 一致。缺 `--installer` 或 `--ui-smoke` 时对应安装/更新/UI 用例与 overall 保持 not-run；`DELTA_GATE_SKIP_MECHANICAL=1` 只用于调试安装用例，跳过的必需项使 overall 不可能为 passed
+- `cargo run -p delta-cli -- verify-stage --stage M3 --plan-version 1.0 [--installer] [--ui-smoke]`（**当前活跃阶段门禁**）：默认执行文档、diff、格式、Clippy、工作区测试（含纯 Rust `nsh-testing::Headless` 无头测试）、`delta.nsi` 与身份契约检查及命名单元测试映射（`M3-A-01`/`02`/`07`）；`--installer` 需要固定版本的 NSIS 3.13（`python -B scripts/fetch_nsis.py`），构建四个测试身份安装包与一个测试签名发布，只真实静默安装/升级/卸载 `delta-test` / `delta-dev-test`（数据根在本次临时目录，校验 `settings/layout.json`、`settings/update.json`、哨兵文件与文件级更新前备份/恢复），全程采样可见与前台窗口，比对开发者 `delta` / `delta-sandbox` 安装文件哈希、HKCU 卸载键、开始菜单快捷方式与数据根目录树；`--ui-smoke` 运行 release `delta.exe --ui-smoke` 验证 NSH 隐藏窗口 0 可见窗口、零焦点抢占与 `build_info` 一致。缺 `--installer` 或 `--ui-smoke` 时对应安装/更新/UI 用例与 overall 保持 not-run；`DELTA_GATE_SKIP_MECHANICAL=1` 只用于调试安装用例，跳过的必需项使 overall 不可能为 passed
 
 <a id="gate-tiers"></a>**两级门禁（D-38）。** 整套安装/更新门禁耗时较长，所以不在每次修改后跑：
 
@@ -72,7 +72,7 @@
 **有界验证与零临时残留约束**：
 
 - 所有测试、HTTP 请求和后台任务必须设置显式超时与资源上限，严禁无界等待或无限重试。
-- 测试使用系统 TEMP 下的隔离目录；stage gate 把 `DELTA_DATA_DIR`、`DELTA_DOCUMENTS_DIR` 与 `LOCALAPPDATA` 指向本次临时根，结束检查门禁根与本次新建的已知测试目录是否残留。真实 `LOCALAPPDATA/delta[-dev]` 只观察目录元数据与安装文件哈希，不能读写或修改真实通道数据（D-26，见 [安装与数据位置](data-and-security.md#install-and-data-locations)）。
+- 测试使用系统 TEMP 下的隔离目录；stage gate 把 `DELTA_DATA_DIR`、`DELTA_DOCUMENTS_DIR` 与 `LOCALAPPDATA` 指向本次临时根，结束检查门禁根与本次新建的已知测试目录是否残留。真实 `LOCALAPPDATA/delta` 只观察目录元数据与安装文件哈希，不能读写或修改真实通道数据（D-26，见 [安装与数据位置](data-and-security.md#install-and-data-locations)）。
 - 机器可读验证报告与原始日志输出至忽略目录 `.local/reports/m3/`，仅将脱敏摘要写进交付说明或 `docs/evidence/` 下带日期的报告。
 - 每条命令保存 stdout/stderr/退出码/是否超时，持有独立 Windows Job，退出或超时后先收口后代进程再回收输出管道。报告绑定 Rust/Cargo/工具链/夹具/检查器/`docs/delivery/m3-stage-cases.json` 源码 SHA-256，执行后核对未变。结果状态只用 `passed`/`failed`/`blocked`/`not-run`。
 

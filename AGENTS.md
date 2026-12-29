@@ -16,7 +16,7 @@
 - 先读[工作记录](docs/dev-rules/worklog.md)，用 `git status --short --branch` 核对现场。任务以当前对话和仓内待办为准。日常开发、检查和交接只用本地 Git。重新绑定远端后也只在用户明确指定展示或发布时访问，旧的自动推送、PR、Issue 和 Actions 流程已停用。
 - 以本仓库的 `main` 为本机集成分支。Windows 已装副本开工先用 `python scripts/local_install.py check --ref main` 比对已装提交，再从 `main` 继续或切短分支。多任务各用独立工作树。合入前对齐最新 `main`，保留已装提交的祖先关系。遇到分叉核对两边的功能和迁移。
 - 按改动范围在本地验证，日常入口 `python -B scripts/quick_gate.py`。按 [REVIEW](REVIEW.md) 审查风险、失败与恢复路径。[高风险变更](docs/dev-rules/development-workflow.md#high-risk)合入前需独立审查与用户确认。提交使用 Conventional Commits 和 `git commit -s`。
-- 桌面变更通过对应门禁后，在干净的 `main` 运行 `python scripts/local_install.py install`，交付 `delta-dev`。分支预览使用隔离身份与独立资料根。迁移前核对版本和顺序，用旧样本验证升级、重复执行、中断和备份恢复。反馈时说明版本、启动及关键操作结果。
+- 桌面变更通过对应门禁后，在干净的 `main` 运行 `python scripts/local_install.py install`，交付 DELTA 正式版（先递增根目录 `VERSION`）。分支预览使用隔离身份与独立资料根。迁移前核对版本和顺序，用旧样本验证升级、重复执行、中断和备份恢复。反馈时说明版本、启动及关键操作结果。
 - [安装检查](scripts/local_install.py)仅用于 Windows 本机交付，依赖 Python 3.12 标准库与 Git。遇到重定向或便携模式，先核实实际资料目录。已装副本第一次接入用 `python scripts/local_install.py init` 核对来源。若升级成功但基线写入中断，核对实际程序与回执后在对应提交执行 `python scripts/local_install.py sync`。`check` 只读。状态和安装锁保存在本仓库的 Git 公共目录，供各工作树共用。
 
 ## 私有研究与恢复
@@ -56,7 +56,7 @@
 - 不提交真实账户、密钥、个人数据库、敏感日志、本机绝对路径、参考项目名或同级仓库名。离线/模拟测试与真实服务验证分开声明；不把模拟模型或录制样本通过写成真实在线服务通过。
 - 修改行为时同步需求、设计、验收与证据；纯内部调整说明无需改正文的理由。
 - 测试、门禁与开发期命令按 D-25 静音运行：不弹窗、不抢焦点、不自动打开浏览器或资源管理器、低优先级，见[前台无干扰约束](docs/dev-rules/quality-gates.md#foreground-quiet)。缺环境如实记 `not-run`，不靠删除或弱化测试制造通过。
-- 路径、文件名与命名空间一律小写 `delta`，正式版与开发版（`delta-dev`）数据隔离；源码运行和测试不读写正式版数据，见[安装与数据位置](docs/dev-rules/data-and-security.md#install-and-data-locations)。
+- Windows 日常只安装 DELTA 正式版。程序位于 `%LOCALAPPDATA%\Programs\delta`，数据位于 `%LOCALAPPDATA%\delta`。卸载项标识为 `app.desktop.delta`。源码运行使用 `%LOCALAPPDATA%\delta-sandbox`，自动化演练使用临时资料和独立身份。
 - 门禁分两级（[两级门禁](docs/dev-rules/quality-gates.md#gate-tiers)）：日常用 `python scripts/quick_gate.py`；发布前以及改到打包、安装、更新、签名或发布链路时跑整套 `verify-stage`。
 
 子目录确有特殊实现约束时再增加嵌套 AGENTS，登记其作用域；不复制根规则或削弱公共契约。

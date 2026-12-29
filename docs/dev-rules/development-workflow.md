@@ -31,7 +31,7 @@
 
 下列任一项按高风险处理，进行独立审查并由用户确认后合入本机交付线。
 
-- 安装包、安装与卸载行为、开发版自动安装（`package-build`、`install-dev`、安装器脚本、卸载项）；
+- 安装包、安装与卸载行为、正式版自动安装（`package-build`、`install-release`、安装器脚本、卸载项）；
 - 更新、签名、发布流程与密钥（应用内更新、签名校验、`release-build`、发布工作流、内置公钥）；
 - 数据库 schema 与迁移、备份与恢复、凭据存储、金融计算口径（FIFO、费用、汇率、复权、撮合）；
 - `.github/`（工作流、规则集与仓库设置镜像、Dependabot 配置）；
@@ -40,17 +40,13 @@
 其余（功能、界面、修复、文档、依赖小版本、重构）都是低风险。拿不准就按高风险处理。
 
 <a id="dev-install-at-handoff"></a>
-### 2.2 开发版自动安装
+### 2.2 正式版自动安装
 
-交付入口依次调用 `cargo run -p delta-cli -- package-build` 和 `cargo run -p delta-cli -- install-dev`，目标为 `delta-dev`，沿用 NSIS 安装包与原卸载项。
+Windows 日常只安装 DELTA 正式版。程序位于 `%LOCALAPPDATA%\Programs\delta`，数据位于 `%LOCALAPPDATA%\delta`。卸载项标识为 `app.desktop.delta`。源码运行使用 `%LOCALAPPDATA%\delta-sandbox`，自动化演练使用临时资料和独立身份。
 
-1. **首次安装也自动完成**：本机没有 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.desktop.delta-dev` 就直接首次安装；已装版本不低于安装包时报 `INSTALL_DEV_DOWNGRADE`、本机不变；在干净的 `main` 上运行，从不碰正式版。`DELTA_DEV_AUTO_INSTALL=0` 时跳过（`reason=disabled`），只影响 `delta-dev`，不影响门禁的 `delta-dev-test`。
-2. **窗口开着时推迟**：`delta-dev` 在运行且已安装的 `delta-dev.exe` 有可见的顶层窗口（最小化也算，隐藏到托盘不算）时，说明用户正在使用，每 2 秒检查一次，最多等 10 分钟；仍开着就跳过这次安装（跳过不算失败，退出码 0），回执记 `reason=window_open` 。关窗后从 `main` 重试 `python scripts/local_install.py install`。窗口按已安装的 `delta-dev.exe` 路径匹配，`cargo run` 从源码运行的副本不算。
-3. **请托盘中的实例保存后退出**：经控制管道 `quit-for-update`，最多等 30 秒，从不强杀；忙碌或保存失败时放弃本次安装（`INSTALL_DEV_APP_BUSY`），本机不变。
-4. **静默安装并核对**：以 `/S /LOG=<日志>` 安装（覆盖安装时跳过开始菜单快捷方式区段，不重建也不改写已有开始菜单 `.lnk`，同时仍可创建桌面快捷方式；D-40），从卸载项与已安装程序的 `--build-info` 双重核对版本等于安装包；装完不论原来是否在运行，都以 `--background` 在系统托盘常驻、不打开主窗口、不抢焦点（D-36 / D-37）。
-5. **回执**：打印到标准输出并写 `.local/reports/m3/install-dev/install-dev.json`（失败时也写，带已知的旧版本、是否在运行与安装日志；门禁的测试身份写 `install-dev-delta-dev-test.json`，不覆盖它），字段统一为 camelCase：`identity`、`installed`、`skipped`、`reason`、`error`、`firstInstall`、`oldVersion`、`newVersion`、`installLocation`、`wasRunning`、`windowOpen`、`deferred`、`deferMs`、`quitMs`、`relaunched`、`background`、`inJob`、`elapsedMs`、`at`，另有 `installer`、`sourceFingerprint`、`gitBranch`、`gitCommit`、`verifiedRegistryVersion`、`verifiedExeVersion`、`restartProcessId`、`launchMethod`、`guidance`、`setup`。`inJob: true` 时请用户从开始菜单打开一次。
+在干净的 `main` 上递增根目录 `VERSION` 中的 `0.1.N` 版本号。先运行 `python scripts/local_install.py check`，通过本次变更的本地验证后运行 `python scripts/local_install.py install`。安装前核对提交继承、实际资料版本与构建来源。窗口占用或程序忙时等待保存退出，遇到跳过或失败保持上次成功基线。核对重新启动、已装程序版本与 `.local/reports/install.json` 后再更新基线。
 
-把版本、源码指纹、分支、提交和回执摘要交回本地对话。自动化门禁仅使用测试身份。
+全新电脑首次安装前检查既有数据与安装目录。在本机配置现有签发密钥后，用 `cargo run -p delta-cli -- release-build --version 0.1.N` 构建正式包，再用 `cargo run -p delta-cli -- install-release --package <签名安装包路径>` 验证并安装。核对安装结果，用 `python scripts/local_install.py init` 建立本机基线。
 
 <a id="next-step"></a>
 ### 2.3 收尾报告

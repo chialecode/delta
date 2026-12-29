@@ -38,19 +38,21 @@ impl BuildChannel {
             .unwrap_or(Self::Source)
     }
 
-    /// Lowercase directory leaf name: `delta` for `release`, `delta-dev` for `dev` and `source`.
+    /// Lowercase directory leaf name: `delta` for `release`, `delta-dev` for old installations, and a separate sandbox for source runs.
     pub fn dir_name(&self) -> &'static str {
         match self {
             Self::Release => "delta",
-            Self::Dev | Self::Source => "delta-dev",
+            Self::Dev => "delta-dev",
+            Self::Source => "delta-sandbox",
         }
     }
 
-    /// Windows Credential Manager service prefix: `delta:` for `release`, `delta-dev:` for `dev`/`source`.
+    /// Windows Credential Manager service prefix: `delta:` for `release`, `delta-dev:` for old installations, and a separate prefix for source runs.
     pub fn credential_prefix(&self) -> &'static str {
         match self {
             Self::Release => "delta",
-            Self::Dev | Self::Source => "delta-dev",
+            Self::Dev => "delta-dev",
+            Self::Source => "delta-sandbox",
         }
     }
 }

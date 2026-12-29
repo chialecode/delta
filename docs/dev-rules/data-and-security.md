@@ -12,23 +12,22 @@
 
 ## 安装与数据位置（D-26）
 
-所有路径、目录名、文件名、可执行文件名、凭据命名空间与应用标识一律使用小写 `delta`；产品显示名仍为 “DELTA”。正式版与开发版两个通道完全隔离，可以同时安装、同时存在数据。
+Windows 日常只安装 DELTA 正式版。程序位于 `%LOCALAPPDATA%\Programs\delta`，数据位于 `%LOCALAPPDATA%\delta`。卸载项标识为 `app.desktop.delta`。源码运行使用 `%LOCALAPPDATA%\delta-sandbox`，自动化演练使用临时资料和独立身份。
 
 | 通道 | 安装目录（NSIS 按用户安装，固定；D-39） | 应用数据根（资料库） | 用户文件根（默认，可改） | 可执行文件 / 凭据命名空间 / 应用标识 |
 | --- | --- | --- | --- | --- |
 | `release` | `%LOCALAPPDATA%\Programs\delta` | `%LOCALAPPDATA%\delta` | `<文档>\delta` | `delta.exe` / `delta` / `app.desktop.delta` |
-| `dev` | `%LOCALAPPDATA%\Programs\delta-dev` | `%LOCALAPPDATA%\delta-dev` | `<文档>\delta-dev` | `delta-dev.exe` / `delta-dev` / `app.desktop.delta-dev` |
-| `source`（`cargo run`、`cargo test` 等未写入通道的构建） | 不安装 | 与 `dev` 相同，由数据目录锁避免与已安装的开发版同时打开；手工运行建议设 `DELTA_DATA_DIR=.local/dev-data` | 与 `dev` 相同 | `delta.exe` / `delta-dev` / 同 `dev` |
+| `source` | 无安装 | `%LOCALAPPDATA%\delta-sandbox` | `<文档>\delta-sandbox` | 源码隔离 |
 
-| 门禁测试身份 `delta-test` / `delta-dev-test`（通道 `dev`） | `%LOCALAPPDATA%\Programs\delta-test`、`%LOCALAPPDATA%\Programs\delta-dev-test` | 门禁指定的随机临时目录（默认 `%LOCALAPPDATA%\delta-test`、`delta-dev-test`；禁止落到 `delta` / `delta-dev` 根） | 临时目录 | `delta-test.exe`、`delta-dev-test.exe` / `delta-test`、`delta-dev-test` / `delta.app.test`、`delta.app.dev-test` |
+| 门禁测试身份 `delta-test` / `delta-dev-test`（通道 `dev`） | `%LOCALAPPDATA%\Programs\delta-test`、`%LOCALAPPDATA%\Programs\delta-dev-test` | 门禁指定的随机临时目录（默认 `%LOCALAPPDATA%\delta-test`、`delta-dev-test`；禁止落到 `delta` / `delta-sandbox` 根） | 临时目录 | `delta-test.exe`、`delta-dev-test.exe` / `delta-test`、`delta-dev-test` / `delta.app.test`、`delta.app.dev-test` |
 
-- **通道写入方式**：打包时以构建期环境变量 `DELTA_CHANNEL=release|dev` 写入（`option_env!`），未写入即 `source`；`source` 永远不使用正式版位置。M3 起安装包另写入 `DELTA_IDENTITY`（`delta`、`delta-dev`、`delta-test`、`delta-dev-test`）、`DELTA_VERSION` 与 `DELTA_SOURCE_FINGERPRINT`，构建脚本拒绝身份与通道不符（测试身份永远编译为 `dev`）。每个身份有独立 AppId、互斥量 `<身份>-instance`、控制管道 `\\.\pipe\<身份>-control` 与 AppUserModelID；控制管道只接受同一会话、同一用户 SID 的连接，请求中的身份与管道不符直接拒绝。
-- **应用数据根**（`%LOCALAPPDATA%\delta[-dev]`）存放应用自己管理、需要一致性备份的内容：`manifest.json`、`delta.sqlite`（含 WAL 文件）、`raw/`、`imports/`（导入文件副本）、`attachments/`、`backups/`、`logs/`、`cache/`（可随时删除）、`settings.json` 与数据目录锁 `delta.lock`。附件与导入副本留在这里，是为了与数据库在同一次备份恢复中保持引用一致（AC-09）。
-- **用户文件根**（`<文档>\delta[-dev]`）只放用户主动产出、可离开应用单独使用的文件：`exports/`（`delta export` 默认输出）与用户手动保存的报告。`<文档>` 是系统登记的“文档”文件夹（`SHGetKnownFolderPath(FOLDERID_Documents)`，可能被重定向到别的盘或 OneDrive），不能用 `%USERPROFILE%\Documents` 拼接。
+- 正式包用 `release-build` 构建、签名，并通过 `install-release` 校验。安装测试使用隔离身份。
+- **应用数据根**（`%LOCALAPPDATA%\delta`）存放应用自己管理、需要一致性备份的内容：`manifest.json`、`delta.sqlite`（含 WAL 文件）、`raw/`、`imports/`（导入文件副本）、`attachments/`、`backups/`、`logs/`、`cache/`（可随时删除）、`settings.json` 与数据目录锁 `delta.lock`。附件与导入副本留在这里，是为了与数据库在同一次备份恢复中保持引用一致（AC-09）。
+- **用户文件根**（`<文档>\delta`）只放用户主动产出、可离开应用单独使用的文件：`exports/`（`delta export` 默认输出）与用户手动保存的报告。`<文档>` 是系统登记的“文档”文件夹（`SHGetKnownFolderPath(FOLDERID_Documents)`，可能被重定向到别的盘或 OneDrive），不能用 `%USERPROFILE%\Documents` 拼接。
 - **不使用的位置**：不写漫游的 `%APPDATA%`（数据库大、含本机路径）；不在用户主目录建 `.delta`；安装目录只放程序文件，任何数据都不写进去；卸载只删安装目录，保留应用数据与用户文件。
-- **覆盖与测试**：`DELTA_DATA_DIR` 对所有通道优先覆盖应用数据根，`DELTA_DOCUMENTS_DIR` 覆盖用户文件根（CLI 另有等价的 `--data-dir`）。测试与门禁必须同时把 `DELTA_DATA_DIR`、`DELTA_DOCUMENTS_DIR` 和 `LOCALAPPDATA` 指向本次运行的临时根，并在结束时断言临时根之外没有新建任何 `delta`、`delta-dev` 目录或文件。
+- **覆盖与测试**：`DELTA_DATA_DIR` 对所有通道优先覆盖应用数据根，`DELTA_DOCUMENTS_DIR` 覆盖用户文件根（CLI 另有等价的 `--data-dir`）。测试与门禁必须同时把 `DELTA_DATA_DIR`、`DELTA_DOCUMENTS_DIR` 和 `LOCALAPPDATA` 指向本次运行的临时根，并在结束时断言临时根之外没有新建任何 `delta`、`delta-sandbox` 目录或文件。
 - **失败行为**：位置不能创建或不可写时返回明确错误（含解析出的路径与来源：默认、环境变量或参数），不悄悄换到别处。数据目录锁 `delta.lock` 用 `LockFileEx`（`LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`）独占，拿不到锁立即报错，不打开或创建数据库。
-- **凭据（[D-32](../decisions/confirmed-decisions.md)）**：不用 Windows 凭据管理器。每个凭据是数据目录下 `credentials/<命名空间>/<提供方hex>.<账户hex>.bin` 文件，内容为 DPAPI（当前用户范围）密文。命名空间（`delta`、`delta-dev`、`delta-test`，测试用 `delta-test-<run-id>`）、提供方与账户绑定进附加熵，文件被复制到别的位置、另一用户或另一台机器都无法解密；写入为临时文件加原子替换；DPAPI 不可用时拒绝保存与读取，从不写明文。配置只存 `credential://<命名空间>:<提供方>` 引用。两个通道的数据目录不同，互不读取对方凭据；测试凭据只写在本次运行的临时数据目录。
+- **凭据（[D-32](../decisions/confirmed-decisions.md)）**：不用 Windows 凭据管理器。每个凭据是数据目录下 `credentials/<命名空间>/<提供方hex>.<账户hex>.bin` 文件，内容为 DPAPI（当前用户范围）密文。命名空间（`delta`、`delta-sandbox`、`delta-test`，测试用 `delta-test-<run-id>`）、提供方与账户绑定进附加熵，文件被复制到别的位置、另一用户或另一台机器都无法解密；写入为临时文件加原子替换；DPAPI 不可用时拒绝保存与读取，从不写明文。配置只存 `credential://<命名空间>:<提供方>` 引用。两个通道的数据目录不同，互不读取对方凭据；测试凭据只写在本次运行的临时数据目录。
 - **模型凭据隔离**：模型服务名为通道前缀加 `model`，account 由 `(library.id, model_connection.id)` 哈希派生；同通道不同资料库不得仅凭相同连接 ID 共用 secret。设置页不回填密钥，空字段保留原引用；写入配置失败恢复原条目。一致性备份与导出只含 SQLite 快照与附件，不含 `credentials/`；恢复到新目录后需重新录入密钥。删除资料库会连同数据目录里的凭据文件一起删除。
 - **改变位置**：用户改变应用数据根属于可恢复迁移（一致性备份 → 复制到新位置 → 校验清单哈希与外键 → 切换），失败保留旧位置；M1 只支持默认位置与覆盖，迁移命令随 M2 设置界面交付。
 

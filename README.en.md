@@ -47,7 +47,7 @@ Supports Windows 10 and Windows 11 (64-bit) with non-elevated per-user installat
 cargo run -p delta-desktop --bin delta
 ```
 
-<sub>Requires Windows 10/11 (64-bit), Rust `1.100.0` (pinned by `rust-toolchain.toml`), and MSVC Build Tools. Source runs stay isolated in the dev data directory (or redirect with `--data-dir`, `DELTA_DATA_DIR`, or a `.delta-portable` marker next to the binary for portable mode) and never touch release data in `%LOCALAPPDATA%\delta`. See the [Quick Start Guide (zh-CN)](docs/guides/quick-start.md) for local per-user packaging (Python 3.12+ and NSIS 3.13) and backup recovery; uninstalling via Windows Installed Apps removes only program binaries and preserves your data and backups by default.</sub>
+<sub>Requires Windows 10/11 (64-bit), Rust `1.100.0` (pinned by `rust-toolchain.toml`), and MSVC Build Tools. Source runs stay isolated in a sandbox (or redirect with `--data-dir`, `DELTA_DATA_DIR`, or a `.delta-portable` marker next to the binary for portable mode) and never touch release data in `%LOCALAPPDATA%\delta`. See the [Quick Start Guide (zh-CN)](docs/guides/quick-start.md) for local per-user packaging (Python 3.12+ and NSIS 3.13) and backup recovery; uninstalling via Windows Installed Apps removes only program binaries and preserves your data and backups by default.</sub>
 
 **2 · Download market data**. Open the **Data** tab on the left, choose a spot or perpetual market, symbol, timeframe, and date range, then click **Download** — downloads keep running smoothly in the background if you switch back to charts.
 
@@ -105,7 +105,7 @@ Compiled as a self-contained native Windows binary with zero external runtimes, 
 
 ### Also
 
-- **Dual-channel isolation**: Release and dev builds coexist cleanly on the same machine with separate install paths, data folders, tray instances, and encrypted credentials.
+- **Local updates** use one installed release. Source runs and tests use separate data directories.
 - **In progress**: US equity & ETF multi-source data and FIFO asset ledger, trade review notes with read-only AI Q&A, historical K-line replay training, and strategy research are being rebuilt in stages — see the [Delivery Plan (zh-CN)](docs/engineering/delivery-plan.md).
 
 ## Documentation
@@ -119,7 +119,7 @@ Compiled as a self-contained native Windows binary with zero external runtimes, 
 
 ## Privacy & Data
 
-Release data lives locally under `%LOCALAPPDATA%\delta`, while dev installs and source runs stay isolated in their own directories and never touch release data. DELTA has no cloud accounts and collects zero telemetry; network requests happen only when you explicitly download or update market data, or when release builds check for updates. Saved external API credentials are encrypted locally per Windows user via built-in Windows data protection and are excluded from pre-update backups; uninstalling removes only program binaries while keeping your market data and backups intact. See [`SECURITY.md`](SECURITY.md) for private security reporting.
+Release data lives locally under `%LOCALAPPDATA%\delta`, while source runs stay isolated in their own directories and never touch release data. DELTA has no cloud accounts and collects zero telemetry; network requests happen only when you explicitly download or update market data, or when release builds check for updates. Saved external API credentials are encrypted locally per Windows user via built-in Windows data protection and are excluded from pre-update backups; uninstalling removes only program binaries while keeping your market data and backups intact. See [`SECURITY.md`](SECURITY.md) for private security reporting.
 
 ## Community & License
 

@@ -20,7 +20,7 @@ $env:CARGO_INCREMENTAL = '0'
 
 ## 2. 隔离运行源码构建与体验 K 线工作台
 
-源码构建默认编译为 `source` 通道，永远拒绝读写正式版 `%LOCALAPPDATA%\delta`；手工运行建议显式将应用数据根与用户文件根指向仓库内忽略目录 `.local/`，避免与本机已安装的 `delta-dev` 争夺 `delta.lock` 独占锁：
+用 `cargo run` 从源码体验时默认使用独立沙箱，亦可显式指定本工程下的临时数据目录。
 
 ```powershell
 $env:DELTA_DATA_DIR = Join-Path (Get-Location) '.local/demo-data'
@@ -56,30 +56,20 @@ cargo run -p delta-cli -- kline read --symbol BTC-USDT --market spot --timeframe
    - 选中画线工具绘制水平线、趋势线或区间测距，点击选中画线后弹出可拖拽 **悬浮画线条**（10×8 80 色与透明度、1–4px 线宽、5 种线型、锁定、跨周期同步及精确坐标编辑）；
    - 点击左侧图标栏底部齿轮可打开 **独立非模态设置窗口**，实时同步外观主题（浅色/深色/跟随系统）、红涨绿跌/绿涨红跌与窗口关闭托盘策略（写入 `<data_dir>\settings\layout.json`，坏档自动自愈回退）。
 
-## 3. 本地打包与安装 `delta-dev`（NSIS 3.13 按用户免 UAC）
+## 3. 本地打包与安装正式版
 
-本地打包需要固定版本 NSIS `3.13`（`crates/delta-cli/installer/delta.nsi` 会在编译期拒绝任何非 `v3.13` 版本），且构建过程会强制启用 `-C target-feature=+crt-static` 并执行纯 Rust PE 导入表审查，确保产物零外部 MSVC 运行库依赖：
+Windows 日常只安装 DELTA 正式版。程序位于 `%LOCALAPPDATA%\Programs\delta`，数据位于 `%LOCALAPPDATA%\delta`。卸载项标识为 `app.desktop.delta`。源码运行使用 `%LOCALAPPDATA%\delta-sandbox`，自动化演练使用临时资料和独立身份。
 
-```powershell
-python -B scripts/fetch_nsis.py                                    # 校验 SHA-256 并解压 NSIS 3.13 至 .local/tools/nsis-3.13/
-python scripts/local_install.py install                            # 从干净的 local 检查并更新已安装的 delta-dev
-```
+在干净的 `main` 上递增根目录 `VERSION` 中的 `0.1.N` 版本号。先运行 `python scripts/local_install.py check`，通过本次变更的本地验证后运行 `python scripts/local_install.py install`。安装前核对提交继承、实际资料版本与构建来源。窗口占用或程序忙时等待保存退出，遇到跳过或失败保持上次成功基线。核对重新启动、已装程序版本与 `.local/reports/install.json` 后再更新基线。
 
-全新环境先确认已无旧安装和资料，再从干净的 `main` 依次运行 `cargo run -p delta-cli -- package-build` 和 `cargo run -p delta-cli -- install-dev`。核对启动后运行 `python scripts/local_install.py init` 建立基线。
-
-关键行为说明：
-
-- **安装位置与隔离**：`delta-dev` 固定安装至 `%LOCALAPPDATA%\Programs\delta-dev`，数据存于 `%LOCALAPPDATA%\delta-dev`，与正式版 `delta`（`%LOCALAPPDATA%\Programs\delta` / `%LOCALAPPDATA%\delta`）物理隔离、可同机并存。
-- **零强杀优雅升级**：覆盖安装检测到运行中的同身份实例时，经同 SID 控制管道发送 `quit-for-update` 并最多等待 35 秒；若实例忙碌、保存失败或超时，安装器按确定退出码中止（`3`/`4`/`5`/`8`）并保留旧版本，绝不强杀进程。
-- **快捷方式与卸载**：首次静默安装创建开始菜单与桌面快捷方式；覆盖升级永不重建或改写已有开始菜单快捷方式；卸载请通过 Windows “设置 → 应用 → 已安装的应用” 执行，卸载只删除程序文件，完整保留应用数据目录（含 `market_data/` 与 `settings/`）与用户文档目录。
-- **临时关闭本地自动安装**：设置 `$env:DELTA_DEV_AUTO_INSTALL = '0'` 可让 `install-dev` 跳过对 `delta-dev` 的实际安装并输出跳过回执。
+全新电脑首次安装前检查既有数据与安装目录。在本机配置现有签发密钥后，用 `cargo run -p delta-cli -- release-build --version 0.1.N` 构建正式包，再用 `cargo run -p delta-cli -- install-release --package <签名安装包路径>` 验证并安装。核对安装结果，用 `python scripts/local_install.py init` 建立本机基线。
 
 ## 4. SmartScreen 提示与 Ed25519 更新验签
 
 DELTA 明确分离 **Windows 系统级代码签名** 与 **应用内更新签名校验**：
 
 - **SmartScreen 提示**：当前本地或预发布构建的 NSIS 安装包没有商业 Authenticode 代码签名。双击安装时如触发 Windows SmartScreen 警告，请先核对安装包来源与 `*.package.json` 旁车文件中的 SHA-256，确认可信后再放行。
-- **Ed25519 在线更新校验**：正式版（`delta`）在线更新独立使用编译内置公钥（`crates/delta-app/src/release-signing-key.json`）校验 `latest.json` 与 `*.sig` 的 `delta-update-v1` 签名、版本号、文件大小、SHA-256 及通道匹配；`delta-dev` 与源码构建不联网检查更新。
+- **Ed25519 在线更新校验**：正式版（`delta`）在线更新独立使用编译内置公钥（`crates/delta-app/src/release-signing-key.json`）校验 `latest.json` 与 `*.sig` 的 `delta-update-v1` 签名、版本号、文件大小、SHA-256 及通道匹配；`delta-sandbox` 与源码构建不联网检查更新。
 - **本地验证与隔离演练**：
 
 ```powershell
@@ -91,12 +81,12 @@ cargo run -p delta-cli -- release-verify --dir tests/fixtures/release/v0.1.1 --v
 
 正式版应用内更新在启动新安装器前，会强制对应用数据目录执行纯文件级快照备份（见 `crates/delta-app/src/backup.rs`），备份失败会以 `UPDATE_BACKUP_FAILED` 阻止更新继续：
 
-- **备份路径**：默认写入 `<文档>\delta\backups\pre-update-<目标版本>-<UTC时间戳>\`（开发/测试通道对应 `<文档>\delta-dev\backups\`），目录内包含 `backup-manifest.json`（记录 `BACKUP_SCHEMA_VERSION = 1`、`created_at`、`app_version` 及全部文件 SHA-256）与 `files/` 数据副本。
+- **备份路径**：默认写入 `<文档>\delta\backups\pre-update-<目标版本>-<UTC时间戳>\`（开发/测试通道对应 `<文档>\delta-sandbox\backups\`），目录内包含 `backup-manifest.json`（记录 `BACKUP_SCHEMA_VERSION = 1`、`created_at`、`app_version` 及全部文件 SHA-256）与 `files/` 数据副本。
 - **安全边界**：备份显式排除 `credentials/`（防止 DPAPI 加密凭据随快照扩散）、`backups/`、`updates/`、`delta.lock` 与 `.tmp`/`.part` 临时文件，并逐段检查路径链拒绝符号链接与 NTFS Junction 逃逸。
 - **手工恢复步骤**：
   1. 从托盘菜单完全退出 DELTA，确认应用数据目录中的 `delta.lock` 已释放。
   2. 核对目标备份目录中 `backup-manifest.json` 所列文件的 SHA-256 校验值（可用 `Get-FileHash -Algorithm SHA256` 核验）。
-  3. 将原数据目录重命名留底后，把 `files/` 下的 `settings/`、`market_data/` 等文件复制回 `%LOCALAPPDATA%\delta[-dev]\`。
+  3. 将原数据目录重命名留底后，把 `files/` 下的 `settings/`、`market_data/` 等文件复制回 `%LOCALAPPDATA%\delta\`。
   4. 重新启动应用；由于 `credentials/` 不随快照备份，若迁移到新目录或新机器需重新录入凭据。
 
 ## 6. 日常验证与常见排障
@@ -111,5 +101,5 @@ python -B scripts/capture_docs_shots.py                            # 重新导�
 | --- | --- |
 | 启动报 `DATA_DIR_LOCK_FAILED` / `another delta instance holds exclusive lock` | 同数据目录已有 DELTA 进程（可能在托盘中）运行；从托盘退出或指定独立的 `DELTA_DATA_DIR` |
 | `package-build` 提示缺少 `makensis.exe` | 先执行 `python -B scripts/fetch_nsis.py`，或将已有 NSIS `3.13` 路径写入 `$env:DELTA_MAKENSIS` |
-| `install-dev` 报 `INSTALL_DEV_DOWNGRADE` | 当前已安装的 `delta-dev` 版本不低于待装包；重新执行 `package-build` 生成更新版本号或先卸载旧开发版 |
+| 提示版本过低 | 先确认当前程序版本，递增 `VERSION`，在包含已安装提交的主线上重新构建 |
 | `cargo run` 拒绝 `--channel release` | 源码构建强制隔离正式通道（`D-26`），不能读写 `%LOCALAPPDATA%\delta` |

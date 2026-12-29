@@ -1167,7 +1167,7 @@ fn should_use_desktop_shell(identity: InstallIdentity, caller_in_job: bool) -> b
     !identity.is_test() && caller_in_job
 }
 
-/// `install-dev` (`S-30`): only dev-channel packages; never kills a running app. Installs on
+/// Local signed installation or isolated rehearsal. Never kills the running app. Installs on
 /// first use too. While a window of the running app is open it waits (`WINDOW_WAIT`) and
 /// then skips; after every successful install the app is started in the background, whether
 /// it was running or not (D-36: the person keeps the dev build running).
@@ -1181,7 +1181,9 @@ pub(crate) struct InstallDevFailure {
 /// Where `install-dev` keeps its receipt: `install-dev.json` for `delta-dev`, a name of its
 /// own for the gate's test identity, so a gate run never overwrites the real receipt.
 pub(crate) fn install_dev_receipt_name(identity: InstallIdentity) -> String {
-    if identity == InstallIdentity::Dev {
+    if identity == InstallIdentity::Release {
+        "install.json".into()
+    } else if identity == InstallIdentity::Dev {
         "install-dev.json".into()
     } else {
         format!("install-dev-{}.json", identity.name())
@@ -1224,11 +1226,11 @@ fn validate_install_dev_artifact(
     expected: InstallIdentity,
 ) -> Result<(InstallIdentity, String), ErrorEnvelope> {
     let identity = artifact.identity()?;
-    if identity != expected || !identity.is_dev_like() {
+    if identity != expected || identity == InstallIdentity::Test {
         return Err(failure(
             "INSTALL_DEV_IDENTITY",
             format!(
-                "install-dev only installs {} packages; refused {}",
+                "expected a {} package; refused {}",
                 expected.name(),
                 artifact.identity
             ),
@@ -1260,6 +1262,41 @@ fn install_dev_into(
     let artifact = InstallerArtifact::load(package)?;
     let (identity, validated_version) =
         validate_install_dev_artifact(receipt, &artifact, expected)?;
+    if identity == InstallIdentity::Release {
+        let root = std::env::current_dir().map_err(|e| failure("INSTALL_CWD", e))?;
+        let (branch, head) = git_head_info(&root);
+        if branch.as_deref() != Some("main")
+            || head.is_none()
+            || artifact.git_commit != head
+            || artifact.git_branch != branch
+            || artifact.git_dirty != Some(false)
+            || git_worktree_dirty(&root) != Some(false)
+            || artifact.source_fingerprint != crate::verify_common::source_fingerprint(&root)?
+        {
+            return Err(failure(
+                "INSTALL_SOURCE",
+                "build the release from this clean main commit",
+            ));
+        }
+        let parent = package
+            .parent()
+            .ok_or_else(|| failure("INSTALL_PACKAGE", "missing release directory"))?;
+        let manifest: UpdateManifest = serde_json::from_slice(
+            &fs::read(parent.join(update::MANIFEST_FILE))
+                .map_err(|e| failure("INSTALL_MANIFEST", e))?,
+        )
+        .map_err(|e| failure("INSTALL_MANIFEST", e))?;
+        if manifest.file != identity.setup_file_name(&validated_version)
+            || parent.join(&manifest.file) != package
+            || manifest.sha256 != artifact.setup_sha256
+        {
+            return Err(failure(
+                "INSTALL_PACKAGE",
+                "installer does not match its release manifest",
+            ));
+        }
+        release_verify(parent, &validated_version)?;
+    }
     let directory = install_dir(identity)
         .ok_or_else(|| failure("INSTALL_DEV_DIR", "LOCALAPPDATA is not set"))?;
     receipt.install_location = directory.display().to_string();
@@ -1303,7 +1340,7 @@ fn install_dev_into(
             receipt.skipped = true;
             receipt.reason = Some("window_open".into());
             receipt.guidance = Some(format!(
-                "a {} window stayed open for {} minutes; close it (the tray icon may stay) and run install-dev again",
+                "a {} window stayed open for {} minutes; close it (the tray icon may stay) and retry the local installation",
                 identity.display_name(),
                 WINDOW_WAIT.as_secs() / 60
             ));
@@ -1352,7 +1389,7 @@ fn install_dev_into(
     }
     fs::create_dir_all(log_dir).map_err(|e| failure("INSTALL_DEV_LOG", e))?;
     let log = log_dir.join(format!(
-        "install-dev-{}-{validated_version}.log",
+        "install-{}-{validated_version}.log",
         identity.name(),
     ));
     let setup = run_setup_silently(package, &log)?;
@@ -1599,7 +1636,7 @@ pub(crate) fn release_keygen(key_file: &Path, repository: &Path) -> Result<Value
             return Err(failure(
                 "RELEASE_KEY_EXISTS",
                 format!("{} already exists; it was not replaced", key_file.display()),
-            ))
+            ));
         }
         Err(e) => return Err(failure("RELEASE_KEY_STORE", e)),
     };
@@ -2557,7 +2594,9 @@ pub(crate) fn migrate_portable(
             if let Err(error) = fs::OpenOptions::new().write(true).open(&path) {
                 return Err(failure(
                     "MIGRATE_IN_USE",
-                    format!("{name} is in use ({error}); close DELTA and run Setup again; nothing removed"),
+                    format!(
+                        "{name} is in use ({error}); close DELTA and run Setup again; nothing removed"
+                    ),
                 ));
             }
         }
