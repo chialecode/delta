@@ -1022,7 +1022,7 @@ pub fn run_desktop_entrypoint() -> ExitCode {
             "delta - Pure-Rust NSH desktop shell\n\
              Flags:\n\
              - --data-dir <dir>\n\
-             - --background (start in the system tray without showing a window; install-dev uses it)\n\
+             - --background (start in the system tray without showing a window)\n\
              - --ui-smoke [--data-dir <dir>]\n\
              - --build-info | --version | --help"
         );
@@ -1060,7 +1060,7 @@ pub fn run_desktop_entrypoint() -> ExitCode {
         };
     }
 
-    // Gate-only hidden resident mode: never available to the user's release/dev identities.
+    // Gate-only hidden resident mode: unavailable in the installed release.
     let resident = has_flag("--verification-resident");
     let identity = InstallIdentity::current();
     if resident && identity.is_some_and(|identity| !identity.is_test()) {

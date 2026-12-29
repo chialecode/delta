@@ -1173,7 +1173,7 @@ fn should_use_desktop_shell(identity: InstallIdentity, caller_in_job: bool) -> b
 /// Local signed installation or isolated rehearsal. Never kills the running app. Installs on
 /// first use too. While a window of the running app is open it waits (`WINDOW_WAIT`) and
 /// then skips; after every successful install the app is started in the background, whether
-/// it was running or not (D-36: the person keeps the dev build running).
+/// it was running or not (D-36).
 /// A failed local installation: the error and the receipt as far as it got.
 #[derive(Debug)]
 pub(crate) struct InstallDevFailure {

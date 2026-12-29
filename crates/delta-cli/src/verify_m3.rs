@@ -711,7 +711,7 @@ pub(crate) fn run_verify_stage_m3(
         (
             "M3-M-01",
             "M3-W02,M3-W06",
-            "Manual check H-03 (clean machine install of both channels, SmartScreen, coexistence, uninstall keeps data)",
+            "Manual check H-03 (clean machine release install, SmartScreen, sandbox isolation, uninstall keeps data)",
         ),
         (
             "M3-M-02",
@@ -725,7 +725,7 @@ pub(crate) fn run_verify_stage_m3(
         "M3-L-01",
         "M3-W05",
         "live",
-        "First public release v0.1.1 needs ACT-10 (signing key, embedded public key) and ACT-11 (authorized gh release create); loopback rehearsal M3-A-08 is not a real GitHub release",
+        "Public releases require explicit approval and a verified signing key. M3-A-08 exercises a loopback source.",
     );
 
     if source_fingerprint(&root)? != gate.report.source_fingerprint {
